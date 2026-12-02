@@ -3,7 +3,7 @@
 ## Campus Vault API
 
 **Version:** 1.0  
-**Status:** Partially implemented — Worker identity/profile endpoints are available; academic, resource, and admin endpoints remain proposed.
+**Status:** Partially implemented — Worker health, identity/profile, provisional course-index, and resource-storage routes are implemented; other catalog, submission, moderation, and analytics endpoints remain proposed.
 **Base URL:** `/api/v1`  
 **Backend:** Cloudflare Workers  
 **Authentication:** Firebase Authentication
@@ -27,9 +27,21 @@ The API connects the student-facing application and admin dashboard to the backe
 
 The API is designed around a REST architecture using JSON for requests and responses.
 
-The authentication and student-profile endpoints in §3 are implemented in the
-Cloudflare Worker. Other endpoints described here remain proposed and must be
-implemented before they can be used.
+The Cloudflare Worker currently implements:
+
+- `GET /api/v1/health`, `GET /api/v1/courses`
+- `GET /api/v1/auth/session`, `POST /api/v1/auth/profile`, and
+  `PATCH /api/v1/auth/profile`
+- `GET /api/v1/resources`
+- `POST /api/v1/admin/resources` and
+  `POST /api/v1/admin/resources/import`
+- `POST /api/v1/resources/:storageKey/preview` and
+  `GET /api/v1/resources/:storageKey/download`
+
+The resource list joins approved Firestore records to private Supabase files by
+`storageKey`; unindexed legacy files retain filename-derived defaults. Resource
+routes later in this document describe proposed contracts unless listed above,
+and their example paths may differ from the implemented Worker routes.
 
 ## 2. API conventions
 

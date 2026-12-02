@@ -68,25 +68,28 @@ them directly into Wrangler when prompted. Do not paste the private key into
 Netlify or commit it. The resulting Worker URL should be used as
 `VITE_API_BASE_URL` with `/api/v1` appended.
 
-The Worker currently provides health, profile, and provisional course-index
-routes. Approved resource metadata, file storage, previews, and downloads are
-not deployed. The Geology PDFs and past questions in the local reference folder
-are filename references only; they are not included in the frontend or Worker
-deployment.
+The Worker provides health, profile, provisional course-index, resource
+listing, admin upload/import, and private preview/download routes. Resource
+records with Firestore metadata use the saved course, level, semester, session,
+and type, and only approved records are listed. Legacy PDFs without indexed
+metadata remain available with filename-derived defaults; use the admin import
+route to index them accurately. Files in the local reference folder are not
+included in the frontend or Worker deployment.
 
 ## Supabase file storage
 
 Supabase is used only for private uploaded files. Firebase Authentication,
-Firestore profiles, and the Worker API remain the source of truth for users and
-resource metadata. Create a private Supabase Storage bucket named
-`campus-vault-resources`, then store these values as Cloudflare Worker secrets:
+Firestore profiles and resource metadata, and the Worker API remain the source
+of truth for users and resource records. Create a private Supabase Storage
+bucket named `campus-vault-resources`. `SUPABASE_URL` and
+`SUPABASE_STORAGE_BUCKET` are configured in `functions/wrangler.jsonc`; store
+the service-role key as a Cloudflare Worker secret:
 
 ```powershell
 cd campus-vault/functions
-npx wrangler secret put SUPABASE_URL --env production
 npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY --env production
 ```
 
 Never put the Supabase service-role key in Netlify, frontend variables, GitHub,
-or this repository. The resource upload and signed preview/download routes will
-use the Worker secret after the bucket is provisioned.
+or this repository. The resource upload, listing, preview, and download routes
+use the configured private bucket and Worker secret.

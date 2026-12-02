@@ -361,3 +361,171 @@ test('creates, reads, and updates a profile through authenticated Firestore rout
     globalThis.fetch = originalFetch;
   }
 });
+
+test('lists indexed resources with saved metadata and keeps legacy storage files available', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+    SUPABASE_URL: 'https://storage.example.test',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
+    SUPABASE_STORAGE_BUCKET: 'campus-vault-resources',
+  };
+  const app = createWorker(keySet);
+  const createdAt = '2026-03-01T10:00:00.000Z';
+
+  function makeResourceDocument(id, values) {
+    return {
+      name: `projects/${projectId}/databases/(default)/documents/resources/${id}`,
+      fields: {
+        title: firestoreValue(values.title),
+        description: firestoreValue(values.description),
+        departmentId: firestoreValue('geology'),
+        courseId: firestoreValue(values.courseId),
+        level: firestoreValue(values.level),
+        semester: firestoreValue(values.semester),
+        academicSessionId: firestoreValue(values.academicSessionId),
+        resourceType: firestoreValue(values.resourceType),
+        fileName: firestoreValue(values.fileName),
+        storageKey: firestoreValue(values.storageKey),
+        fileType: firestoreValue('application/pdf'),
+        fileSize: firestoreValue(values.fileSize),
+        uploadedBy: firestoreValue('test-admin'),
+        approvalStatus: firestoreValue(values.approvalStatus),
+        approvedBy: firestoreValue('test-admin'),
+        approvedAt: { timestampValue: createdAt },
+        downloadCount: firestoreValue(0),
+        createdAt: { timestampValue: createdAt },
+        updatedAt: { timestampValue: createdAt },
+      },
+    };
+  }
+
+  const level100Key = 'resources/100/GLY-104/lesson-one.pdf';
+  const level400Key = 'resources/400/GLY-404/past-question.pdf';
+  const pendingKey = 'resources/200/GLY-204/draft.pdf';
+  const resources = [
+    makeResourceDocument('resource-100', {
+      title: 'GLY 104 Lecture One',
+      description: 'First-year lecture notes.',
+      courseId: 'gly-104',
+      level: 100,
+      semester: 'second',
+      academicSessionId: '2026/2027',
+      resourceType: 'lecture-note',
+      fileName: 'lesson-one.pdf',
+      storageKey: level100Key,
+      fileSize: 1024,
+      approvalStatus: 'approved',
+    }),
+    makeResourceDocument('resource-400', {
+      title: 'GLY 404 Past Questions',
+      description: 'Final-year past questions.',
+      courseId: 'gly-404',
+      level: 400,
+      semester: 'first',
+      academicSessionId: '2025/2026',
+      resourceType: 'past-question',
+      fileName: 'past-question.pdf',
+      storageKey: level400Key,
+      fileSize: 2048,
+      approvalStatus: 'approved',
+    }),
+    makeResourceDocument('resource-pending', {
+      title: 'Unapproved draft',
+      description: '',
+      courseId: 'gly-204',
+      level: 200,
+      semester: 'first',
+      academicSessionId: '2026/2027',
+      resourceType: 'study-material',
+      fileName: 'draft.pdf',
+      storageKey: pendingKey,
+      fileSize: 512,
+      approvalStatus: 'pending',
+    }),
+  ];
+  const storageObjects = [
+    { name: level100Key, created_at: createdAt, metadata: { size: 1024 } },
+    { name: level400Key, created_at: createdAt, metadata: { size: 2048 } },
+    { name: pendingKey, created_at: createdAt, metadata: { size: 512 } },
+    { name: '300lv PQ_2025.pdf', created_at: createdAt, metadata: { size: 4096 } },
+  ];
+  const profileFields = {
+    uid: firestoreValue('test-student'),
+    fullName: firestoreValue('Test Student'),
+    email: firestoreValue('student@example.test'),
+    departmentId: firestoreValue('geology'),
+    level: firestoreValue(300),
+    role: firestoreValue('student'),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (url.hostname === 'firestore.googleapis.com') {
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-google-access-token');
+      if (url.pathname.endsWith('/documents/users/test-student')) {
+        return Response.json({ fields: profileFields });
+      }
+      if (url.pathname.endsWith('/documents/resources')) {
+        return Response.json({ documents: resources });
+      }
+      throw new Error(`Unexpected Firestore path: ${url.pathname}`);
+    }
+    if (url.hostname === 'storage.example.test') {
+      assert.equal(url.pathname, '/storage/v1/object/list/campus-vault-resources');
+      return Response.json(storageObjects);
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const token = await createToken();
+    const response = await app.fetch(
+      new Request('https://api.example.test/api/v1/resources', {
+        headers: { Origin: env.APP_ORIGIN, Authorization: `Bearer ${token}` },
+      }),
+      integrationEnv,
+    );
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    const items = payload.data.items;
+    assert.equal(items.length, 3);
+
+    const level100 = items.find((item) => item.id === 'resource-100');
+    assert.equal(level100.level, 100);
+    assert.equal(level100.semester, 'second');
+    assert.equal(level100.academicSessionId, '2026/2027');
+    assert.equal(level100.resourceType, 'lecture-note');
+    assert.equal(level100.courseId, 'gly-104');
+    assert.equal(level100.storageKey, level100Key);
+
+    const level400 = items.find((item) => item.id === 'resource-400');
+    assert.equal(level400.level, 400);
+    assert.equal(level400.semester, 'first');
+    assert.equal(level400.academicSessionId, '2025/2026');
+    assert.equal(level400.resourceType, 'past-question');
+
+    const legacy = items.find((item) => item.id === '300lv PQ_2025.pdf');
+    assert.equal(legacy.level, 300);
+    assert.equal(legacy.semester, 'first');
+    assert.equal(legacy.academicSessionId, '2025/2026');
+    assert.equal(legacy.resourceType, 'past-question');
+    assert.equal(items.some((item) => item.storageKey === pendingKey), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

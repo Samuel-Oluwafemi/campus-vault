@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, errors as joseErrors, importPKCS8, jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
 import { provisionalGeologyCourses, provisionalGeologyPastQuestionReferences } from './catalog.ts';
-import type { SupabaseStorageEnv } from './supabaseStorage.ts';
+import type { PrivateStorageObject, SupabaseStorageEnv } from './supabaseStorage.ts';
 import { createPrivateSignedUrl, listPrivateObjects, removePrivateObject, uploadPrivateObject, SupabaseStorageError } from './supabaseStorage.ts';
 
 interface Env extends SupabaseStorageEnv {
@@ -402,6 +402,11 @@ function firestoreNumber(fields: Record<string, unknown>, name: string, fallback
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
+function firestoreTimestamp(fields: Record<string, unknown>, name: string): string | null {
+  const value = fields[name] as { timestampValue?: unknown } | undefined;
+  return typeof value?.timestampValue === 'string' ? value.timestampValue : null;
+}
+
 async function listFirestoreDocuments(env: Env, collection: string): Promise<Array<{ id: string; fields: Record<string, unknown> }>> {
   const result = await firestoreRequest(env, `${collection}?pageSize=100`);
   if (result.status === 404) {
@@ -416,6 +421,60 @@ async function listFirestoreDocuments(env: Env, collection: string): Promise<Arr
     id: document.name?.split('/').pop() ?? '',
     fields: document.fields ?? {},
   })).filter((document) => document.id);
+}
+
+function mapFirestoreResource(
+  document: { id: string; fields: Record<string, unknown> },
+  object: PrivateStorageObject,
+): Record<string, unknown> {
+  const fields = document.fields;
+  const title = firestoreString(fields, 'title');
+  const departmentId = firestoreString(fields, 'departmentId');
+  const courseId = firestoreString(fields, 'courseId');
+  const level = firestoreNumber(fields, 'level', Number.NaN);
+  const semester = firestoreString(fields, 'semester');
+  const academicSessionId = firestoreString(fields, 'academicSessionId');
+  const resourceType = firestoreString(fields, 'resourceType');
+  const fileName = firestoreString(fields, 'fileName');
+  if (
+    !title ||
+    departmentId !== 'geology' ||
+    !courseId ||
+    ![100, 200, 300, 400, 500].includes(level) ||
+    (semester !== 'first' && semester !== 'second') ||
+    !academicSessionId ||
+    !resourceType ||
+    !fileName
+  ) {
+    throw new ProfileStoreError('The stored resource metadata is invalid.', 500, 'RESOURCE_METADATA_INVALID');
+  }
+
+  const createdAt = firestoreTimestamp(fields, 'createdAt') ?? object.createdAt;
+  if (!createdAt) {
+    throw new ProfileStoreError('The stored resource metadata is invalid.', 500, 'RESOURCE_METADATA_INVALID');
+  }
+  return {
+    id: document.id,
+    title,
+    description: firestoreString(fields, 'description') ?? '',
+    departmentId,
+    courseId,
+    level,
+    semester,
+    academicSessionId,
+    resourceType,
+    fileName,
+    storageKey: object.name,
+    fileType: firestoreString(fields, 'fileType') ?? 'application/pdf',
+    fileSize: object.size || firestoreNumber(fields, 'fileSize'),
+    uploadedBy: firestoreString(fields, 'uploadedBy') ?? '',
+    approvalStatus: 'approved',
+    approvedBy: firestoreString(fields, 'approvedBy') ?? '',
+    approvedAt: firestoreTimestamp(fields, 'approvedAt'),
+    downloadCount: firestoreNumber(fields, 'downloadCount'),
+    createdAt,
+    updatedAt: firestoreTimestamp(fields, 'updatedAt') ?? createdAt,
+  };
 }
 
 async function createProfile(
@@ -730,13 +789,28 @@ export function createWorker(
         }
 
         if (isResourceListRequest) {
-          const objects = await listPrivateObjects(env);
-          const items = objects.map((object) => {
+          const [objects, documents] = await Promise.all([
+            listPrivateObjects(env),
+            listFirestoreDocuments(env, 'resources'),
+          ]);
+          const resourcesByStorageKey = new Map(
+            documents
+              .map((document) => [firestoreString(document.fields, 'storageKey'), document] as const)
+              .filter((entry): entry is readonly [string, (typeof documents)[number]] => Boolean(entry[0])),
+          );
+          const items = objects.flatMap((object) => {
+            const document = resourcesByStorageKey.get(object.name);
+            if (document) {
+              return firestoreString(document.fields, 'approvalStatus') === 'approved'
+                ? [mapFirestoreResource(document, object)]
+                : [];
+            }
+
             const name = object.name;
             const courseMatch = name.match(/(?:GLY\s*|gly[- ]*)(304|305|306|308|310|311|314|316)/i);
             const courseCode = courseMatch ? `GLY ${courseMatch[1]}` : '';
             const title = name.replace(/\.pdf$/i, '').replace(/[_-]+/g, ' ').trim();
-            return {
+            return [{
               id: name,
               title: title || name,
               description: courseCode ? `Approved Geology resource for ${courseCode}.` : 'Approved Geology resource.',
@@ -757,7 +831,7 @@ export function createWorker(
               downloadCount: 0,
               createdAt: object.createdAt ?? new Date().toISOString(),
               updatedAt: object.createdAt ?? new Date().toISOString(),
-            };
+            }];
           });
           return response({ success: true, data: { items, nextCursor: null } }, 200, origin, env);
         }
