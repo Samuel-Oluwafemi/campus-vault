@@ -345,7 +345,7 @@ export default function AdminDashboardPage() {
     <div className="admin-dashboard">
       <aside className="admin-sidebar">
         <Link className="admin-brand" to="/admin/resources">
-          <span className="admin-brand__mark" aria-hidden="true">CV</span>
+        <img className="admin-brand__mark" src="/campus-vault-icon.svg" alt="" aria-hidden="true" />
           <span>Campus Vault<small>ADMIN</small></span>
         </Link>
         <p className="admin-sidebar__label">WORKSPACE</p>

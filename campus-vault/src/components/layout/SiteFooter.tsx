@@ -14,7 +14,7 @@ export default function SiteFooter() {
       <div className="page-width footer-inner">
         <div className="footer-intro">
           <Link className="brand footer-brand" to="/#top">
-            <span className="brand-mark" aria-hidden="true">CV</span>
+            <img className="brand-mark" src="/campus-vault-icon.svg" alt="" aria-hidden="true" />
             <span>Campus Vault</span>
           </Link>
           <p>Learn together. Share knowledge. Stay prepared.</p>

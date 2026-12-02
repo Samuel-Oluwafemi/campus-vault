@@ -77,16 +77,12 @@ a:focus-visible {
 }
 
 .brand-mark {
-  display: grid;
+  display: block;
+  flex: 0 0 auto;
   width: 31px;
   height: 31px;
-  place-items: center;
   border-radius: 9px;
-  background: var(--color-brand-navy);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: -0.06em;
+  object-fit: cover;
 }
 
 .site-nav {
@@ -1954,15 +1950,12 @@ a:focus-visible {
 }
 
 .admin-brand__mark {
-  display: grid;
+  display: block;
+  flex: 0 0 auto;
   width: 34px;
   height: 34px;
-  place-items: center;
   border-radius: 9px;
-  background: #172554;
-  color: #fff;
-  font-size: 10px;
-  letter-spacing: 0;
+  object-fit: cover;
 }
 
 .admin-brand small,
@@ -2610,7 +2603,6 @@ a:focus-visible {
   width: 25px;
   height: 25px;
   border-radius: 7px;
-  font-size: 8px;
 }
 
 .footer-intro {

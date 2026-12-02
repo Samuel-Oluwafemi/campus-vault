@@ -368,7 +368,7 @@ export default function AuthPage() {
           animate="visible"
         >
           <Link className="brand auth-brand" to="/" aria-label="Campus Vault home">
-            <span className="brand-mark" aria-hidden="true">CV</span>
+            <img className="brand-mark" src="/campus-vault-icon.svg" alt="" aria-hidden="true" />
             <span>Campus Vault</span>
           </Link>
 
