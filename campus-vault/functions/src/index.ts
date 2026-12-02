@@ -2,7 +2,9 @@ import { createRemoteJWKSet, errors as joseErrors, importPKCS8, jwtVerify, SignJ
 import { z } from 'zod';
 import { provisionalGeologyCourses, provisionalGeologyPastQuestionReferences } from './catalog.ts';
 import type { PrivateStorageObject, SupabaseStorageEnv } from './supabaseStorage.ts';
-import { createPrivateSignedUrl, listPrivateObjects, removePrivateObject, uploadPrivateObject, SupabaseStorageError } from './supabaseStorage.ts';
+import { createPrivateSignedUrl, createPrivateSignedUploadUrl, listPrivateObjects, removePrivateObject, uploadPrivateObject, SupabaseStorageError } from './supabaseStorage.ts';
+
+const MAX_ADMIN_RESOURCE_FILE_SIZE = 50 * 1024 * 1024;
 
 interface Env extends SupabaseStorageEnv {
   APP_ORIGIN?: string;
@@ -51,6 +53,11 @@ const adminResourceFormSchema = z.object({
   semester: z.enum(['first', 'second']),
   academicSessionId: z.string().trim().min(1).max(30),
   resourceType: z.enum(['lecture-note', 'past-question', 'test-question', 'handout', 'study-material', 'other']),
+}).strict();
+
+const adminResourceUploadIntentSchema = adminResourceFormSchema.extend({
+  fileName: z.string().trim().min(1).max(180),
+  fileSize: z.number().int().positive(),
 }).strict();
 
 const importAdminResourceSchema = z.object({
@@ -617,6 +624,7 @@ export function createWorker(
     const isSubmissionCreateRequest = url.pathname === '/api/v1/submissions' && request.method === 'POST';
     const isSubmissionListRequest = url.pathname === '/api/v1/submissions/mine' && request.method === 'GET';
     const isAdminResourceCreateRequest = url.pathname === '/api/v1/admin/resources' && request.method === 'POST';
+    const isAdminResourceUploadIntentRequest = url.pathname === '/api/v1/admin/resources/upload-intent' && request.method === 'POST';
     const isAdminResourceImportRequest = url.pathname === '/api/v1/admin/resources/import' && request.method === 'POST';
     const isResourceListRequest = url.pathname === '/api/v1/resources' && request.method === 'GET';
     const accessMatch = url.pathname.match(/^\/api\/v1\/resources\/([^/]+)\/(preview|download)$/);
@@ -625,6 +633,7 @@ export function createWorker(
         (accessMatch[2] === 'download' && request.method === 'GET')));
     if (!isSessionRequest && !isProfileCreateRequest && !isProfileUpdateRequest &&
       !isSubmissionCreateRequest && !isSubmissionListRequest && !isAdminResourceCreateRequest &&
+      !isAdminResourceUploadIntentRequest &&
       !isAdminResourceImportRequest &&
       !isResourceListRequest && !isResourceAccessRequest) {
       const knownPath =
@@ -634,6 +643,7 @@ export function createWorker(
         url.pathname === '/api/v1/submissions' ||
         url.pathname === '/api/v1/submissions/mine' ||
         url.pathname === '/api/v1/admin/resources' ||
+        url.pathname === '/api/v1/admin/resources/upload-intent' ||
         url.pathname === '/api/v1/admin/resources/import' ||
         url.pathname === '/api/v1/resources' ||
         /^\/api\/v1\/resources\/[^/]+\/(preview|download)$/.test(url.pathname);
@@ -647,13 +657,15 @@ export function createWorker(
 
     try {
       if (isSubmissionCreateRequest || isSubmissionListRequest || isAdminResourceCreateRequest ||
+        isAdminResourceUploadIntentRequest ||
         isAdminResourceImportRequest || isResourceListRequest || isResourceAccessRequest) {
         const profile = await readProfile(env, authentication.claims.sub);
         if (!profile.isActive) {
           return errorResponse('ACCOUNT_INACTIVE', 'This account is not active.', 403, origin, env);
         }
 
-        if ((isAdminResourceCreateRequest || isAdminResourceImportRequest) && profile.role !== 'admin') {
+        if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest) &&
+          profile.role !== 'admin') {
           return errorResponse('PERMISSION_DENIED', 'Only admins can publish resources.', 403, origin, env);
         }
         if ((isSubmissionCreateRequest || isSubmissionListRequest) && profile.role !== 'admin') {
@@ -717,6 +729,64 @@ export function createWorker(
           return response({
             success: true,
             data: { id: resourceId, title: input.data.title, fileName: normalizedFileName, approvalStatus: 'approved' },
+          }, 201, origin, env);
+        }
+
+        if (isAdminResourceUploadIntentRequest) {
+          const body = await request.json().catch(() => null);
+          const input = adminResourceUploadIntentSchema.safeParse(body);
+          if (!input.success || !input.data.fileName.toLowerCase().endsWith('.pdf')) {
+            return errorResponse('VALIDATION_ERROR', 'Check the resource metadata and choose a PDF filename.', 422, origin, env);
+          }
+          if (input.data.fileSize > MAX_ADMIN_RESOURCE_FILE_SIZE) {
+            return errorResponse('FILE_TOO_LARGE', 'This file is over the 50 MB limit.', 422, origin, env);
+          }
+
+          const resourceId = crypto.randomUUID();
+          const safeName = input.data.fileName
+            .replace(/[^a-zA-Z0-9._-]/g, '-')
+            .replace(/\.{2,}/g, '.');
+          const storageKey = `resource-${resourceId}-${safeName}`;
+          const uploadUrl = await createPrivateSignedUploadUrl(env, storageKey);
+          const now = new Date().toISOString();
+          const fields = {
+            title: firestoreValue(input.data.title),
+            description: firestoreValue(input.data.description),
+            departmentId: firestoreValue('geology'),
+            courseId: firestoreValue(input.data.courseId),
+            level: firestoreValue(input.data.level),
+            semester: firestoreValue(input.data.semester),
+            academicSessionId: firestoreValue(input.data.academicSessionId),
+            resourceType: firestoreValue(input.data.resourceType),
+            fileName: firestoreValue(input.data.fileName),
+            storageKey: firestoreValue(storageKey),
+            fileType: firestoreValue('application/pdf'),
+            fileSize: firestoreValue(input.data.fileSize),
+            uploadedBy: firestoreValue(authentication.claims.sub),
+            approvalStatus: firestoreValue('approved'),
+            approvedBy: firestoreValue(authentication.claims.sub),
+            approvedAt: { timestampValue: now },
+            downloadCount: firestoreValue(0),
+            createdAt: { timestampValue: now },
+            updatedAt: { timestampValue: now },
+          };
+          const createResult = await firestoreRequest(
+            env,
+            `resources?documentId=${encodeURIComponent(resourceId)}`,
+            { method: 'POST', body: JSON.stringify({ fields }) },
+          );
+          if (!createResult.ok) {
+            throw new ProfileStoreError('The resource metadata could not be recorded.', 503, 'FIRESTORE_UNAVAILABLE');
+          }
+          return response({
+            success: true,
+            data: {
+              id: resourceId,
+              title: input.data.title,
+              storageKey,
+              uploadUrl,
+              approvalStatus: 'approved',
+            },
           }, 201, origin, env);
         }
 

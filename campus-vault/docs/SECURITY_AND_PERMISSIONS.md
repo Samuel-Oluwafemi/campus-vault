@@ -468,11 +468,16 @@ Every uploaded file must be checked for:
 - Malicious or suspicious content where scanning is available.
 - Duplicate content where applicable.
 
-Initial maximum file size:
+Maximum file sizes:
 
-**20 MB per file.**
+- **Admin-published PDFs:** 50 MB, uploaded directly to Supabase with a
+  short-lived signed URL. Supabase global and bucket limits must allow this;
+  Free projects are capped at 50 MB.
+- **Student submissions:** 20 MB per file while that workflow is enabled.
 
-This limit should be adjustable through configuration.
+The Worker must not buffer large admin PDFs. It should issue a signed URL only
+after authenticating an active admin and validating the resource metadata and
+declared file size.
 
 ## 8.5 File Access Separation
 

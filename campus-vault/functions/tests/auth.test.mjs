@@ -529,3 +529,130 @@ test('lists indexed resources with saved metadata and keeps legacy storage files
     globalThis.fetch = originalFetch;
   }
 });
+
+test('creates a signed direct-upload URL for an admin PDF up to 50 MB', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+    SUPABASE_URL: 'https://storage.example.test',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
+    SUPABASE_STORAGE_BUCKET: 'campus-vault-resources',
+  };
+  const app = createWorker(keySet);
+  const createdAt = '2026-03-01T10:00:00.000Z';
+  const profileFields = {
+    uid: firestoreValue('test-student'),
+    fullName: firestoreValue('Test Admin'),
+    email: firestoreValue('admin@example.test'),
+    departmentId: firestoreValue('geology'),
+    level: firestoreValue(300),
+    role: firestoreValue('admin'),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  };
+  let resourceFields;
+  let storageSignRequests = 0;
+  let resourceCreateRequests = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (url.hostname === 'firestore.googleapis.com') {
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-google-access-token');
+      if (url.pathname.endsWith('/documents/users/test-student')) {
+        return Response.json({ fields: profileFields });
+      }
+      if (url.pathname.endsWith('/documents/resources') && init.method === 'POST') {
+        resourceCreateRequests += 1;
+        const body = JSON.parse(String(init.body));
+        resourceFields = body.fields;
+        return Response.json({ fields: body.fields });
+      }
+      throw new Error(`Unexpected Firestore request: ${url.pathname}`);
+    }
+    if (url.hostname === 'storage.example.test') {
+      assert.equal(init.method, 'POST');
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-storage-key');
+      storageSignRequests += 1;
+      return Response.json({
+        url: `${url.pathname.replace('/storage/v1', '')}?token=test-upload-token`,
+      });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const token = await createToken({ email: 'admin@example.test' });
+    const request = (fileSize) => new Request(
+      'https://api.example.test/api/v1/admin/resources/upload-intent',
+      {
+        method: 'POST',
+        headers: {
+          Origin: env.APP_ORIGIN,
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          title: 'GLY 316 Past Questions',
+          description: '',
+          courseId: 'gly-316',
+          level: 300,
+          semester: 'second',
+          academicSessionId: '2026/2027',
+          resourceType: 'past-question',
+          fileName: 'GLY 316 past questions.pdf',
+          fileSize,
+        }),
+      },
+    );
+
+    const response = await app.fetch(request(45 * 1024 * 1024), integrationEnv);
+    assert.equal(response.status, 201);
+    const payload = await response.json();
+    assert.equal(payload.data.approvalStatus, 'approved');
+    assert.ok(payload.data.storageKey.endsWith('-GLY-316-past-questions.pdf'));
+    assert.equal(resourceFields.fileSize.integerValue, String(45 * 1024 * 1024));
+    assert.equal(resourceFields.storageKey.stringValue, payload.data.storageKey);
+    assert.equal(resourceFields.approvalStatus.stringValue, 'approved');
+
+    const uploadUrl = new URL(payload.data.uploadUrl);
+    assert.equal(uploadUrl.hostname, 'storage.example.test');
+    assert.equal(uploadUrl.searchParams.get('token'), 'test-upload-token');
+    assert.ok(uploadUrl.pathname.includes('/storage/v1/object/upload/sign/campus-vault-resources/'));
+    assert.equal(storageSignRequests, 1);
+    assert.equal(resourceCreateRequests, 1);
+
+    profileFields.role = firestoreValue('student');
+    const nonAdminResponse = await app.fetch(
+      request(45 * 1024 * 1024),
+      integrationEnv,
+    );
+    assert.equal(nonAdminResponse.status, 403);
+    assert.equal((await nonAdminResponse.json()).error.code, 'PERMISSION_DENIED');
+    assert.equal(storageSignRequests, 1);
+    assert.equal(resourceCreateRequests, 1);
+
+    profileFields.role = firestoreValue('admin');
+    const oversizedResponse = await app.fetch(
+      request(50 * 1024 * 1024 + 1),
+      integrationEnv,
+    );
+    assert.equal(oversizedResponse.status, 422);
+    assert.equal((await oversizedResponse.json()).error.code, 'FILE_TOO_LARGE');
+    assert.equal(storageSignRequests, 1);
+    assert.equal(resourceCreateRequests, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

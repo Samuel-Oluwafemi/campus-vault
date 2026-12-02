@@ -575,15 +575,16 @@ PDF should be the primary document format.
 
 Additional file formats may be introduced after the MVP.
 
-## 7.2 Initial File Size Limit
+## 7.2 File Size Limits
 
-Proposed maximum upload size:
+Admin-published PDF maximum:
 
-**20 MB per file.**
+**50 MB per file**, uploaded directly to Supabase using a short-lived signed
+URL. Supabase's global and bucket limits must permit 50 MB; Free projects are
+limited to 50 MB.
 
-This is an initial product policy, not a permanent infrastructure limit.
-
-The maximum should be reviewed after testing with actual student documents.
+Student submissions remain limited to 20 MB. The Worker must not buffer admin
+PDF data in memory.
 
 ## 7.3 Upload Process
 

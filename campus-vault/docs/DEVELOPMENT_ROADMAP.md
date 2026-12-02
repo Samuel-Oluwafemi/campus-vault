@@ -373,7 +373,9 @@ Tasks:
 13. Handle upload failures and expired URLs.
 14. Implement file cleanup for abandoned uploads.
 
-Initial proposed file limit: 20MB per file.
+Admin PDF uploads: up to 50 MB directly to Supabase using a signed URL.
+Student submissions remain limited to 20 MB. Supabase global and bucket limits
+must allow 50 MB; Free projects are capped at 50 MB.
 
 Initial supported file format: PDF.
 

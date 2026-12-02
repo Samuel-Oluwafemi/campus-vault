@@ -93,3 +93,11 @@ npx wrangler secret put SUPABASE_SERVICE_ROLE_KEY --env production
 Never put the Supabase service-role key in Netlify, frontend variables, GitHub,
 or this repository. The resource upload, listing, preview, and download routes
 use the configured private bucket and Worker secret.
+
+Admin PDFs up to 50 MB are sent directly from the browser to Supabase using a
+short-lived signed upload URL; the Worker does not buffer the file. The
+`campus-vault-resources` bucket and the Supabase global file-size limit are set
+to 50 MB. Supabase Free projects cannot set a limit above 50 MB, so larger
+uploads require a plan that supports the requested limit. See
+[Supabase file limits](https://supabase.com/docs/guides/storage/uploads/file-limits).
+Student-submission uploads, if enabled, remain limited to 20 MB.

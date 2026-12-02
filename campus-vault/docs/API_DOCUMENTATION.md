@@ -33,7 +33,9 @@ The Cloudflare Worker currently implements:
 - `GET /api/v1/auth/session`, `POST /api/v1/auth/profile`, and
   `PATCH /api/v1/auth/profile`
 - `GET /api/v1/resources`
-- `POST /api/v1/admin/resources` and
+- `POST /api/v1/admin/resources/upload-intent` for direct admin PDF uploads up
+  to 50 MB
+- `POST /api/v1/admin/resources` (legacy, Worker-buffered, 20 MB) and
   `POST /api/v1/admin/resources/import`
 - `POST /api/v1/resources/:storageKey/preview` and
   `GET /api/v1/resources/:storageKey/download`
@@ -658,27 +660,21 @@ Rejected files remain private and must not be available through student resource
 
 ### 8.1 Create an admin resource upload
 
-`POST /admin/resources/upload-intents`
+`POST /admin/resources/upload-intent`
 
 **Access:** Admin.
 
-Allows an admin to upload a resource directly into the library.
+The implemented route accepts resource metadata, the original PDF filename,
+and its byte size. The Worker records the approved metadata and returns a
+short-lived Supabase signed upload URL. The browser uploads the PDF directly to
+Supabase rather than sending the file through the Worker. Files are listed
+after they exist in storage.
 
-The request contains the resource metadata and file metadata.
+Admin PDFs are limited to 50 MB by the application and current Supabase
+settings. Student submissions remain limited to 20 MB.
 
-The backend validates the request and returns a short-lived upload URL.
-
-### 8.2 Complete an admin resource upload
-
-`POST /admin/resources/upload-complete`
-
-**Access:** Admin.
-
-After verifying the uploaded file, the backend creates the resource record.
-
-For the initial MVP, admin uploads may be published directly after successful validation and explicit admin submission.
-
-The backend must still record who uploaded and published the resource.
+The legacy `POST /admin/resources` route buffers files through the Worker and
+retains its 20 MB limit.
 
 ### 8.3 Update resource metadata
 
@@ -930,7 +926,8 @@ Recommended validation approach: Zod schemas.
 
 ### File validation
 
-Initial proposed upload limit: 20MB per file.
+Admin PDF uploads: up to 50 MB via signed direct-to-Supabase upload. Student
+submissions remain limited to 20 MB.
 
 Allowed file types for the MVP:
 

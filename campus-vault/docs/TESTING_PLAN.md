@@ -252,7 +252,8 @@ A course must not be marked as fully populated merely because one resource exist
 
 **Objective:** Ensure that file uploads are valid, secure, and reliable.
 
-Initial proposed upload limit: 20MB.
+Admin upload limit: 50 MB via signed direct-to-Supabase upload. Student
+submissions remain limited to 20 MB.
 
 Initial supported format: PDF.
 

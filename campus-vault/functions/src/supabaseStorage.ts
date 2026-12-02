@@ -88,6 +88,43 @@ export async function uploadPrivateObject(
   }
 }
 
+export async function createPrivateSignedUploadUrl(
+  env: SupabaseStorageEnv,
+  path: string,
+): Promise<string> {
+  const config = storageConfig(env);
+  const result = await storageRequest(
+    env,
+    `/object/upload/sign/${encodeURIComponent(config.bucket)}/${objectPath(path).split('/').map(encodeURIComponent).join('/')}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    },
+  );
+  if (!result.ok) {
+    const detail = await result.text().catch(() => '');
+    console.error('Supabase signed upload URL request failed.', result.status, detail.slice(0, 300));
+    throw new SupabaseStorageError('A temporary file upload link could not be created.', 503, 'STORAGE_SIGN_UPLOAD_FAILED');
+  }
+
+  const payload = await result.json() as { url?: unknown };
+  if (typeof payload.url !== 'string' || !payload.url) {
+    throw new SupabaseStorageError('Supabase returned an invalid upload link.', 503, 'STORAGE_SIGN_UPLOAD_FAILED');
+  }
+
+  const signedPath = payload.url.startsWith('/storage/v1/')
+    ? payload.url
+    : payload.url.startsWith('/')
+      ? `/storage/v1${payload.url}`
+      : `/storage/v1/${payload.url}`;
+  const signedUrl = new URL(signedPath, config.baseUrl);
+  if (signedUrl.origin !== new URL(config.baseUrl).origin || !signedUrl.searchParams.has('token')) {
+    throw new SupabaseStorageError('Supabase returned an invalid upload link.', 503, 'STORAGE_SIGN_UPLOAD_FAILED');
+  }
+  return signedUrl.toString();
+}
+
 export async function createPrivateSignedUrl(
   env: SupabaseStorageEnv,
   path: string,
