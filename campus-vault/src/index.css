@@ -50,6 +50,31 @@ a:focus-visible {
   overflow: hidden;
 }
 
+.home-intro {
+  position: fixed;
+  z-index: 2000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--color-canvas);
+}
+
+.home-intro__brand {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: var(--color-brand-navy);
+  font-size: clamp(30px, 5vw, 48px);
+  font-weight: 750;
+  letter-spacing: -0.045em;
+}
+
+.home-intro__brand img {
+  width: clamp(52px, 7vw, 72px);
+  height: auto;
+  border-radius: 16px;
+}
+
 .page-width {
   width: min(1120px, calc(100% - 64px));
   margin-inline: auto;

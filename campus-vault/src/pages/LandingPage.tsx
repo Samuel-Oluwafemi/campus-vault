@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import SiteHeader from '@/components/layout/SiteHeader';
 import { Link } from 'react-router-dom';
 import { useAuthUser } from '@/hooks/useAuthUser';
@@ -18,6 +18,19 @@ const resourceTypes = [
 ];
 
 const libraryDemoStages = ['department', 'level', 'course', 'materials', 'resource', 'preview', 'download'];
+const HOME_INTRO_STORAGE_KEY = 'campus-vault.home-intro.seen';
+
+function shouldShowHomeIntro() {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return false;
+
+  try {
+    return window.localStorage.getItem(HOME_INTRO_STORAGE_KEY) !== 'true';
+  } catch (error) {
+    console.error('[Campus Vault] Home intro preference could not be read.', error);
+    return true;
+  }
+}
 
 const steps = [
   {
@@ -45,6 +58,7 @@ export default function LandingPage() {
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
   );
+  const [showHomeIntro, setShowHomeIntro] = useState(shouldShowHomeIntro);
   const authenticatedAction = auth.status === 'loading'
     ? null
     : auth.status === 'signedIn'
@@ -62,6 +76,20 @@ export default function LandingPage() {
   }, []);
 
   useEffect(() => {
+    if (!showHomeIntro) return;
+
+    try {
+      window.localStorage.setItem(HOME_INTRO_STORAGE_KEY, 'true');
+    } catch (error) {
+      console.error('[Campus Vault] Home intro preference could not be saved.', error);
+    }
+  }, [showHomeIntro]);
+
+  useEffect(() => {
+    if (prefersReducedMotion) setShowHomeIntro(false);
+  }, [prefersReducedMotion]);
+
+  useEffect(() => {
     if (prefersReducedMotion) return undefined;
 
     const intervalId = window.setInterval(() => {
@@ -73,6 +101,32 @@ export default function LandingPage() {
 
   return (
     <div id="top" className="site-shell">
+      <AnimatePresence>
+        {showHomeIntro && (
+          <motion.div
+            className="home-intro"
+            aria-hidden="true"
+            initial={{ opacity: 1 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0, transition: { duration: 0.38, ease: 'easeInOut' } }}
+          >
+            <motion.div
+              className="home-intro__brand"
+              initial={{ opacity: 0, y: 24 }}
+              animate={{ opacity: [0, 1, 1, 0], y: [24, 0, 0, -54] }}
+              transition={{
+                duration: 1.55,
+                times: [0, 0.22, 0.68, 1],
+                ease: [0.22, 1, 0.36, 1],
+              }}
+              onAnimationComplete={() => setShowHomeIntro(false)}
+            >
+              <img src="/campus-vault-icon.svg" alt="" />
+              <span>Campus Vault</span>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <SiteHeader />
 
       <main>
