@@ -1,4 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { pageMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 export default function FeatureStatusPage() {
   const { pathname } = useLocation();
@@ -6,8 +8,18 @@ export default function FeatureStatusPage() {
   const title = isContribute ? 'Contributions are coming soon.' : 'Submission tracking is coming soon.';
 
   return (
-    <main className="student-page feature-status-page">
-      <section className="feature-status-card">
+    <motion.main
+      className="student-page feature-status-page"
+      variants={pageMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
+      <motion.section
+        className="feature-status-card"
+        variants={revealMotionVariants}
+        initial="hidden"
+        animate="visible"
+      >
         <p className="eyebrow">{isContribute ? 'CONTRIBUTE' : 'MY SUBMISSIONS'}</p>
         <h1>{title}</h1>
         <p>
@@ -19,7 +31,7 @@ export default function FeatureStatusPage() {
           <Link className="button button-primary" to="/library">Go to the library</Link>
           <Link className="button button-secondary" to="/dashboard">Back to dashboard</Link>
         </div>
-      </section>
-    </main>
+      </motion.section>
+    </motion.main>
   );
 }

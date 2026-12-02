@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Link, useLocation } from 'react-router-dom';
 import { firebaseAuthService } from '@/services/firebaseAuthService';
 import { useAuthUser } from '@/hooks/useAuthUser';
 import { useToast } from '@/components/feedback/ToastProvider';
 import { profileService } from '@/services/profileService';
+import { menuMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 export default function SiteHeader() {
   const auth = useAuthUser();
@@ -71,7 +73,12 @@ export default function SiteHeader() {
     .join('');
 
   return (
-    <header className="site-header">
+    <motion.header
+      className="site-header"
+      variants={revealMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
       <Link className="brand" to="/" aria-label="Campus Vault home">
         <span className="brand-mark" aria-hidden="true">
           CV
@@ -115,8 +122,15 @@ export default function SiteHeader() {
               <span className="account-name">{accountName}</span>
               <span className={`account-chevron${accountOpen ? ' is-open' : ''}`} aria-hidden="true">⌄</span>
             </button>
+            <AnimatePresence initial={false}>
             {accountOpen && (
-              <div className="account-menu-panel">
+              <motion.div
+                className="account-menu-panel"
+                variants={menuMotionVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+              >
                 <div className="account-menu-heading">
                   <span>Account</span>
                   <button
@@ -131,8 +145,9 @@ export default function SiteHeader() {
                 <button type="button" onClick={logout} disabled={signingOut}>
                   {signingOut ? 'Signing out…' : 'Sign out'}
                 </button>
-              </div>
+              </motion.div>
             )}
+            </AnimatePresence>
           </div>
         ) : signedIn ? (
           <>
@@ -167,8 +182,15 @@ export default function SiteHeader() {
               )}
               <span className="sr-only">{mobileNavOpen ? 'Close menu' : 'Menu'}</span>
             </button>
+            <AnimatePresence initial={false}>
             {mobileNavOpen && (
-            <nav aria-label="Student navigation">
+            <motion.nav
+              aria-label="Student navigation"
+              variants={menuMotionVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+            >
               <Link to="/dashboard" onClick={() => setMobileNavOpen(false)}>Dashboard</Link>
               <Link to="/library" onClick={() => setMobileNavOpen(false)}>Library</Link>
               <Link to="/contribute" onClick={() => setMobileNavOpen(false)}>Contribute</Link>
@@ -176,14 +198,15 @@ export default function SiteHeader() {
               {accountRole === 'admin' && (
                 <Link to="/admin/resources" onClick={() => setMobileNavOpen(false)}>Admin resources</Link>
               )}
-            </nav>
+            </motion.nav>
             )}
+            </AnimatePresence>
           </div>
         )}
       </div>
       {(auth.status === 'error' || logoutError) && (
         <p className="header-auth-error" role="alert">{logoutError || (auth.status === 'error' ? auth.error : '')}</p>
       )}
-    </header>
+    </motion.header>
   );
 }

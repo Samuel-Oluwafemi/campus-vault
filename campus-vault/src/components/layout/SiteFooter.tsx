@@ -1,8 +1,16 @@
 import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { revealMotionVariants } from '@/components/motion/variants';
 
 export default function SiteFooter() {
   return (
-    <footer className="site-footer">
+    <motion.footer
+      className="site-footer"
+      variants={revealMotionVariants}
+      initial="hidden"
+      whileInView="visible"
+      viewport={{ once: true, amount: 0.1 }}
+    >
       <div className="page-width footer-inner">
         <div className="footer-intro">
           <Link className="brand footer-brand" to="/#top">
@@ -25,6 +33,6 @@ export default function SiteFooter() {
           </a>
         </div>
       </div>
-    </footer>
+    </motion.footer>
   );
 }

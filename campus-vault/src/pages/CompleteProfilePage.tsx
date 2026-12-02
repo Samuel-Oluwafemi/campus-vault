@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { motion } from 'framer-motion';
 import { Link, useNavigate } from 'react-router-dom';
 import type { User } from 'firebase/auth';
 import { isFirebaseConfigured } from '@/firebase/client';
@@ -7,6 +8,7 @@ import { ApiRequestError } from '@/services/apiClient';
 import { profileService } from '@/services/profileService';
 import { academicLevelOptions, type UserProfile } from '@/types/profile';
 import { academicProfileInputSchema, profileCreationInputSchema } from '@/validators/profile';
+import { pageMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 type DepartmentSelection = '' | 'geology' | 'other';
 
@@ -127,10 +129,21 @@ export default function CompleteProfilePage() {
   }
 
   return (
-    <main className="auth-page">
+    <motion.main
+      className="auth-page"
+      variants={pageMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
       <div className="auth-shell">
         <Link className="auth-back-link" to="/">← Back to Campus Vault</Link>
-        <section className="auth-card" aria-labelledby="profile-title">
+        <motion.section
+          className="auth-card"
+          aria-labelledby="profile-title"
+          variants={revealMotionVariants}
+          initial="hidden"
+          animate="visible"
+        >
           <Link className="brand auth-brand" to="/" aria-label="Campus Vault home">
             <span className="brand-mark" aria-hidden="true">CV</span>
             <span>Campus Vault</span>
@@ -206,8 +219,8 @@ export default function CompleteProfilePage() {
 
         {error && <p className="auth-alert auth-alert-error" role="alert">{error}</p>}
         {notice && <p className="auth-alert auth-alert-success" role="status">{notice}</p>}
-        </section>
+        </motion.section>
       </div>
-    </main>
+    </motion.main>
   );
 }

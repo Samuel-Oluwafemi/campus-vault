@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Link, Navigate, useOutletContext } from "react-router-dom";
 import { signOut } from "firebase/auth";
 import { z } from "zod";
@@ -9,6 +10,12 @@ import { listAdminUsers, publishAdminCourse } from "@/services/adminDashboardSer
 import type { UserProfile } from "@/types/profile";
 import type { StudentOutletContext } from "@/components/layout/StudentLayout";
 import AdminUploadPage from "@/pages/AdminUploadPage";
+import {
+  pageMotionVariants,
+  revealMotionVariants,
+  staggerItemMotionVariants,
+  staggerMotionVariants,
+} from "@/components/motion/variants";
 
 type AdminSection = "overview" | "courses" | "library" | "users";
 
@@ -54,39 +61,65 @@ function formatDate(value: string) {
 
 function AdminOverview({ onSelect }: { onSelect: (section: AdminSection) => void }) {
   return (
-    <div className="admin-overview">
-      <section className="admin-welcome-panel">
+    <motion.div
+      className="admin-overview"
+      variants={staggerMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
+      <motion.section className="admin-welcome-panel" variants={revealMotionVariants}>
         <p className="eyebrow">CAMPUS VAULT ADMIN</p>
         <h2>Everything in one place.</h2>
         <p>Choose an area to publish courses, maintain the resource library, or review the latest student signups.</p>
-      </section>
-      <div className="admin-action-grid">
-        <button className="admin-action-card" type="button" onClick={() => onSelect("courses")}>
+      </motion.section>
+      <motion.div className="admin-action-grid" variants={staggerMotionVariants}>
+        <motion.button
+          className="admin-action-card"
+          type="button"
+          onClick={() => onSelect("courses")}
+          variants={staggerItemMotionVariants}
+          whileHover={{ y: -3 }}
+          whileTap={{ scale: 0.98 }}
+        >
           <span className="admin-action-card__icon" aria-hidden="true">CO</span>
           <span className="admin-action-card__copy">
             <strong>Publish courses</strong>
             <span>Add a course to the student catalog.</span>
           </span>
           <span className="admin-action-card__arrow" aria-hidden="true">→</span>
-        </button>
-        <button className="admin-action-card" type="button" onClick={() => onSelect("library")}>
+        </motion.button>
+        <motion.button
+          className="admin-action-card"
+          type="button"
+          onClick={() => onSelect("library")}
+          variants={staggerItemMotionVariants}
+          whileHover={{ y: -3 }}
+          whileTap={{ scale: 0.98 }}
+        >
           <span className="admin-action-card__icon" aria-hidden="true">LB</span>
           <span className="admin-action-card__copy">
             <strong>Library management</strong>
             <span>Upload PDFs or remove duplicate resources.</span>
           </span>
           <span className="admin-action-card__arrow" aria-hidden="true">→</span>
-        </button>
-        <button className="admin-action-card" type="button" onClick={() => onSelect("users")}>
+        </motion.button>
+        <motion.button
+          className="admin-action-card"
+          type="button"
+          onClick={() => onSelect("users")}
+          variants={staggerItemMotionVariants}
+          whileHover={{ y: -3 }}
+          whileTap={{ scale: 0.98 }}
+        >
           <span className="admin-action-card__icon" aria-hidden="true">US</span>
           <span className="admin-action-card__copy">
             <strong>New signups</strong>
             <span>View the latest student accounts.</span>
           </span>
           <span className="admin-action-card__arrow" aria-hidden="true">→</span>
-        </button>
-      </div>
-    </div>
+        </motion.button>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -341,7 +374,12 @@ export default function AdminDashboardPage() {
           {signOutError && <p className="catalog-error" role="alert">{signOutError}</p>}
         </div>
       </aside>
-      <main className="admin-main">
+      <motion.main
+        className="admin-main"
+        variants={pageMotionVariants}
+        initial="hidden"
+        animate="visible"
+      >
         <header className="admin-topbar">
           <div>
             <p className="eyebrow">ADMIN WORKSPACE</p>
@@ -351,12 +389,22 @@ export default function AdminDashboardPage() {
           <span className="admin-topbar__role">Admin</span>
         </header>
         <div className="admin-content">
-          {activeSection === "overview" && <AdminOverview onSelect={setActiveSection} />}
-          {activeSection === "courses" && <AdminCoursesPanel />}
-          {activeSection === "library" && <AdminUploadPage />}
-          {activeSection === "users" && <AdminUsersPanel />}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={activeSection}
+              variants={pageMotionVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+            >
+              {activeSection === "overview" && <AdminOverview onSelect={setActiveSection} />}
+              {activeSection === "courses" && <AdminCoursesPanel />}
+              {activeSection === "library" && <AdminUploadPage />}
+              {activeSection === "users" && <AdminUsersPanel />}
+            </motion.div>
+          </AnimatePresence>
         </div>
-      </main>
+      </motion.main>
     </div>
   );
 }

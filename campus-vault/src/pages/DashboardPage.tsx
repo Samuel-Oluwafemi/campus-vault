@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Link, useOutletContext } from 'react-router-dom';
 import { getGeologyCourseCatalog, type CatalogCourse } from '@/services/catalogService';
 import type { StudentOutletContext } from '@/components/layout/StudentLayout';
+import {
+  pageMotionVariants,
+  revealMotionVariants,
+  staggerItemMotionVariants,
+  staggerMotionVariants,
+} from '@/components/motion/variants';
 
 export default function DashboardPage() {
   const { profile } = useOutletContext<StudentOutletContext>();
@@ -26,18 +33,34 @@ export default function DashboardPage() {
   }, []);
 
   return (
-    <main className="student-page dashboard-page">
-      <section className="dashboard-welcome">
+    <motion.main
+      className="student-page dashboard-page"
+      variants={pageMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
+      <motion.section className="dashboard-welcome" variants={revealMotionVariants}>
         <div>
           <p className="eyebrow">STUDENT DASHBOARD</p>
           <h1>Welcome back, {displayName}.</h1>
           <p>Your academic home for finding and keeping track of useful course materials.</p>
         </div>
         <Link className="button button-primary" to="/library">Explore the library <span aria-hidden="true">→</span></Link>
-      </section>
+      </motion.section>
 
-      <section className="dashboard-overview" aria-label="Your academic profile">
-        <article className="overview-card profile-overview">
+      <motion.section
+        className="dashboard-overview"
+        aria-label="Your academic profile"
+        variants={staggerMotionVariants}
+        initial="hidden"
+        whileInView="visible"
+        viewport={{ once: true, amount: 0.2 }}
+      >
+        <motion.article
+          className="overview-card profile-overview"
+          variants={staggerItemMotionVariants}
+          whileHover={{ y: -3 }}
+        >
           <span className="overview-icon" aria-hidden="true">◎</span>
           <div>
             <p className="overview-label">YOUR DEPARTMENT</p>
@@ -45,8 +68,12 @@ export default function DashboardPage() {
             <p>{profile.departmentId === 'geology' ? 'Federal University of Agriculture, Abeokuta' : 'Your academic profile is saved.'}</p>
           </div>
           <Link className="text-link" to="/complete-profile">Edit profile <span aria-hidden="true">→</span></Link>
-        </article>
-        <article className="overview-card level-overview">
+        </motion.article>
+        <motion.article
+          className="overview-card level-overview"
+          variants={staggerItemMotionVariants}
+          whileHover={{ y: -3 }}
+        >
           <span className="overview-icon" aria-hidden="true">↗</span>
           <div>
             <p className="overview-label">CURRENT LEVEL</p>
@@ -54,10 +81,16 @@ export default function DashboardPage() {
             <p>Update your academic details any time.</p>
           </div>
           <Link className="text-link" to="/complete-profile">Update <span aria-hidden="true">→</span></Link>
-        </article>
-      </section>
+        </motion.article>
+      </motion.section>
 
-      <section className="dashboard-content-grid">
+      <motion.section
+        className="dashboard-content-grid"
+        variants={revealMotionVariants}
+        initial="hidden"
+        whileInView="visible"
+        viewport={{ once: true, amount: 0.16 }}
+      >
         <article className="dashboard-panel dashboard-courses">
           <div className="panel-heading">
             <div>
@@ -71,14 +104,19 @@ export default function DashboardPage() {
           ) : catalogLoading ? (
             <p className="dashboard-muted" role="status">Loading the provisional course index…</p>
           ) : courses.length ? (
-            <ul className="dashboard-course-list">
+            <motion.ul
+              className="dashboard-course-list"
+              variants={staggerMotionVariants}
+              initial="hidden"
+              animate="visible"
+            >
               {courses.map((course) => (
-                <li key={course.id}>
+                <motion.li key={course.id} variants={staggerItemMotionVariants}>
                   <span className="course-list-code">{course.code}</span>
                   <span>{course.title ?? 'Geology course'}</span>
-                </li>
+                </motion.li>
               ))}
-            </ul>
+            </motion.ul>
           ) : (
             <p className="dashboard-muted" role="status">No provisional course codes are available.</p>
           )}
@@ -106,7 +144,7 @@ export default function DashboardPage() {
             </div>
           </article>
         </aside>
-      </section>
-    </main>
+      </motion.section>
+    </motion.main>
   );
 }

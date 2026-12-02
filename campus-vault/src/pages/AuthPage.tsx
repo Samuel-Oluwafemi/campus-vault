@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { motion } from 'framer-motion';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { User } from 'firebase/auth';
 import { isFirebaseConfigured } from '@/firebase/client';
@@ -9,6 +10,7 @@ import type { UserProfile } from '@/types/profile';
 import { z } from 'zod';
 import { ApiRequestError } from '@/services/apiClient';
 import { useToast } from '@/components/feedback/ToastProvider';
+import { pageMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 type AuthMode = 'login' | 'register' | 'forgot' | 'verify';
 type AuthField = 'fullName' | 'email' | 'password' | 'confirmPassword';
@@ -349,10 +351,22 @@ export default function AuthPage() {
         : 'Welcome back';
 
   return (
-    <main className="auth-page">
+    <motion.main
+      className="auth-page"
+      variants={pageMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
       <div className="auth-shell">
         <Link className="auth-back-link" to="/">← Back to Campus Vault</Link>
-        <section className="auth-card" aria-labelledby="auth-title">
+        <motion.section
+          key={mode}
+          className="auth-card"
+          aria-labelledby="auth-title"
+          variants={revealMotionVariants}
+          initial="hidden"
+          animate="visible"
+        >
           <Link className="brand auth-brand" to="/" aria-label="Campus Vault home">
             <span className="brand-mark" aria-hidden="true">CV</span>
             <span>Campus Vault</span>
@@ -541,8 +555,8 @@ export default function AuthPage() {
             <>New to Campus Vault? <Link to="/register">Create an account</Link></>
           )}
         </div>
-        </section>
+        </motion.section>
       </div>
-    </main>
+    </motion.main>
   );
 }

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
 import { Link, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { getGeologyCourseCatalog, type CatalogCourse } from '@/services/catalogService';
 import { apiRequest, ApiRequestError, downloadApiFile } from '@/services/apiClient';
+import { pageMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 const resourceSchema = z.object({
   id: z.string(),
@@ -159,17 +161,29 @@ export default function LibraryPage() {
   }
 
   return (
-    <main className="student-page library-page">
-      <div className="student-page-heading">
+    <motion.main
+      className="student-page library-page"
+      variants={pageMotionVariants}
+      initial="hidden"
+      animate="visible"
+    >
+      <motion.div className="student-page-heading" variants={revealMotionVariants}>
         <div>
           <p className="eyebrow">CAMPUS VAULT LIBRARY</p>
           <h1>Find resources for your courses.</h1>
           <p>Search approved course materials by department, level, semester, course, session, or type.</p>
         </div>
         <Link className="button button-secondary" to="/dashboard">Back to dashboard</Link>
-      </div>
+      </motion.div>
 
-      <section className="resource-filters" aria-labelledby="filter-heading">
+      <motion.section
+        className="resource-filters"
+        aria-labelledby="filter-heading"
+        variants={revealMotionVariants}
+        initial="hidden"
+        whileInView="visible"
+        viewport={{ once: true, amount: 0.18 }}
+      >
         <div className="filter-heading-row">
           <div>
             <h2 id="filter-heading">Search and filter</h2>
@@ -233,9 +247,16 @@ export default function LibraryPage() {
             </select>
           </label>
         </div>
-      </section>
+      </motion.section>
 
-      <section className="resource-results" aria-labelledby="resources-heading">
+      <motion.section
+        className="resource-results"
+        aria-labelledby="resources-heading"
+        variants={revealMotionVariants}
+        initial="hidden"
+        whileInView="visible"
+        viewport={{ once: true, amount: 0.15 }}
+      >
         <div className="results-heading">
           <div>
             <p className="eyebrow">APPROVED MATERIALS</p>
@@ -262,7 +283,15 @@ export default function LibraryPage() {
                 </summary>
                 <div className="catalog-grid">
                   {group.resources.map((resource) => (
-                    <article className="catalog-course" key={resource.id}>
+                    <motion.article
+                      className="catalog-course"
+                      key={resource.id}
+                      variants={revealMotionVariants}
+                      initial="hidden"
+                      whileInView="visible"
+                      viewport={{ once: true, amount: 0.12 }}
+                      whileHover={{ y: -3 }}
+                    >
                       <div className="catalog-course-topline">
                         <span className="catalog-course-code">
                           {resourceTypes.find(([value]) => value === resource.resourceType)?.[1] ?? resource.resourceType}
@@ -283,7 +312,7 @@ export default function LibraryPage() {
                           Download
                         </button>
                       </div>
-                    </article>
+                    </motion.article>
                   ))}
                 </div>
               </details>
@@ -296,8 +325,8 @@ export default function LibraryPage() {
             <p>Resources appear here after they are uploaded and approved in the admin workflow.</p>
           </div>
         )}
-      </section>
+      </motion.section>
 
-    </main>
+    </motion.main>
   );
 }

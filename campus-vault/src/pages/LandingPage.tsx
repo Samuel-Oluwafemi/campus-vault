@@ -1,8 +1,15 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import SiteHeader from '@/components/layout/SiteHeader';
 import { Link } from 'react-router-dom';
 import { useAuthUser } from '@/hooks/useAuthUser';
 import SiteFooter from '@/components/layout/SiteFooter';
+import {
+  pageMotionVariants,
+  revealMotionVariants,
+  staggerItemMotionVariants,
+  staggerMotionVariants,
+} from '@/components/motion/variants';
 
 const resourceTypes = [
   { number: '01', title: 'Lecture notes', detail: 'Keep course material together.' },
@@ -69,7 +76,13 @@ export default function LandingPage() {
       <SiteHeader />
 
       <main>
-        <section className="hero page-width" aria-labelledby="hero-title">
+        <motion.section
+          className="hero page-width"
+          aria-labelledby="hero-title"
+          variants={pageMotionVariants}
+          initial="hidden"
+          animate="visible"
+        >
           <div className="hero-copy">
             <p className="eyebrow"><span className="eyebrow-dot" /> A shared library for student learning</p>
             <h1 id="hero-title">Good study resources should be <em>easy to find.</em></h1>
@@ -183,9 +196,17 @@ export default function LandingPage() {
               <p className="preview-caption">Example journey: choose a department, open a course, then view its materials.</p>
             </div>
           </div>
-        </section>
+        </motion.section>
 
-        <section className="catalog-teaser page-width" id="library" aria-labelledby="catalog-title">
+        <motion.section
+          className="catalog-teaser page-width"
+          id="library"
+          aria-labelledby="catalog-title"
+          variants={revealMotionVariants}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.2 }}
+        >
           <div className="catalog-teaser-copy">
             <p className="eyebrow">THE ACADEMIC LIBRARY</p>
             <h2 id="catalog-title">A clearer home for course materials.</h2>
@@ -195,18 +216,39 @@ export default function LandingPage() {
             </p>
           </div>
           <Link className="button button-primary" to="/library">Explore the library <span aria-hidden="true">→</span></Link>
-        </section>
+        </motion.section>
 
-        <section className="principles-band" id="principles" aria-label="Campus Vault principles">
-          <div className="principles-inner page-width">
+        <motion.section
+          className="principles-band"
+          id="principles"
+          aria-label="Campus Vault principles"
+          variants={revealMotionVariants}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.25 }}
+        >
+          <motion.div
+            className="principles-inner page-width"
+            variants={staggerMotionVariants}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.3 }}
+          >
             <p>Built around what matters</p>
-            <div><span className="principle-symbol">◎</span> Free for students</div>
-            <div><span className="principle-symbol">▤</span> Organised for courses</div>
-            <div><span className="principle-symbol">✓</span> Reviewed before publishing</div>
-          </div>
-        </section>
+            <motion.div variants={staggerItemMotionVariants}><span className="principle-symbol">◎</span> Free for students</motion.div>
+            <motion.div variants={staggerItemMotionVariants}><span className="principle-symbol">▤</span> Organised for courses</motion.div>
+            <motion.div variants={staggerItemMotionVariants}><span className="principle-symbol">✓</span> Reviewed before publishing</motion.div>
+          </motion.div>
+        </motion.section>
 
-        <section className="problem-section page-width" id="why-library">
+        <motion.section
+          className="problem-section page-width"
+          id="why-library"
+          variants={revealMotionVariants}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.18 }}
+        >
           <div className="section-intro">
             <p className="eyebrow">THE PROBLEM WE’RE SOLVING</p>
             <h2>Useful materials shouldn’t get lost in the chat.</h2>
@@ -216,42 +258,73 @@ export default function LandingPage() {
               discover, understand and preserve.
             </p>
           </div>
-          <div className="problem-list">
-            <article>
+          <motion.div
+            className="problem-list"
+            variants={staggerMotionVariants}
+            initial="hidden"
+            whileInView="visible"
+            viewport={{ once: true, amount: 0.2 }}
+          >
+            <motion.article variants={staggerItemMotionVariants} whileHover={{ y: -3 }}>
               <span>01</span>
               <div><h3>Scattered across groups</h3><p>Important files are hard to find again when they are buried in old conversations.</p></div>
-            </article>
-            <article>
+            </motion.article>
+            <motion.article variants={staggerItemMotionVariants} whileHover={{ y: -3 }}>
               <span>02</span>
               <div><h3>Hard to identify</h3><p>Without course, semester and session details, students can’t easily tell what a file covers.</p></div>
-            </article>
-            <article>
+            </motion.article>
+            <motion.article variants={staggerItemMotionVariants} whileHover={{ y: -3 }}>
               <span>03</span>
               <div><h3>Knowledge disappears</h3><p>A useful resource can be lost when a student leaves or a group goes quiet.</p></div>
-            </article>
-          </div>
-        </section>
+            </motion.article>
+          </motion.div>
+        </motion.section>
 
-        <section className="workflow-section" id="how-it-works">
+        <motion.section
+          className="workflow-section"
+          id="how-it-works"
+          variants={revealMotionVariants}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.16 }}
+        >
           <div className="page-width workflow-inner">
             <div className="workflow-heading">
               <p className="eyebrow">A SIMPLE, TRUSTED FLOW</p>
               <h2>From contribution<br />to shared knowledge.</h2>
               <p>Students help the library grow. Moderation helps keep it useful and trustworthy.</p>
             </div>
-            <div className="steps-list">
+            <motion.div
+              className="steps-list"
+              variants={staggerMotionVariants}
+              initial="hidden"
+              whileInView="visible"
+              viewport={{ once: true, amount: 0.2 }}
+            >
               {steps.map((step) => (
-                <article className="step" key={step.number}>
+                <motion.article
+                  className="step"
+                  key={step.number}
+                  variants={staggerItemMotionVariants}
+                  whileHover={{ y: -3 }}
+                >
                   <span className="step-number">{step.number}</span>
                   <div><h3>{step.title}</h3><p>{step.description}</p></div>
                   <span className="step-mark" aria-hidden="true">↗</span>
-                </article>
+                </motion.article>
               ))}
-            </div>
+            </motion.div>
           </div>
-        </section>
+        </motion.section>
 
-        <section className="status-section page-width" aria-labelledby="status-title">
+        <motion.section
+          className="status-section page-width"
+          aria-labelledby="status-title"
+          variants={revealMotionVariants}
+          initial="hidden"
+          whileInView="visible"
+          viewport={{ once: true, amount: 0.18 }}
+        >
           <div className="status-mark" aria-hidden="true">i</div>
           <div>
             <p className="eyebrow">PROJECT STATUS</p>
@@ -267,7 +340,7 @@ export default function LandingPage() {
             <Link className="text-link" to="/library">Explore the library <span aria-hidden="true">→</span></Link>
             <a className="text-link status-link" href="#top">Back to top <span aria-hidden="true">↑</span></a>
           </div>
-        </section>
+        </motion.section>
       </main>
 
       <SiteFooter />

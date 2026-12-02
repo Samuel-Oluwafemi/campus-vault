@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { toastMotionVariants } from '@/components/motion/variants';
 
 type Toast = {
   id: number;
@@ -33,12 +35,23 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
+      <AnimatePresence initial={false}>
       {toast && (
-        <div className="toast" role="status" aria-live="polite">
+        <motion.div
+          key={toast.id}
+          className="toast"
+          role="status"
+          aria-live="polite"
+          variants={toastMotionVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+        >
           <span className="toast-icon" aria-hidden="true">✓</span>
           <span>{toast.message}</span>
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </ToastContext.Provider>
   );
 }

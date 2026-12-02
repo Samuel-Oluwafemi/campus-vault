@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactElement } from "react";
 import { Route, Routes } from "react-router-dom";
+import { MotionConfig } from "framer-motion";
 import StudentLayout from "@/components/layout/StudentLayout";
 import LandingPage from "@/pages/LandingPage";
 import { ToastProvider } from "@/components/feedback/ToastProvider";
@@ -23,77 +24,79 @@ function studentPage(element: ReactElement) {
 
 export default function App() {
   return (
-    <ToastProvider>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route
-          path="/login"
-          element={
-            <Suspense
-              fallback={<p className="auth-loading">Loading sign in…</p>}
-            >
-              <AuthPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/register"
-          element={
-            <Suspense
-              fallback={<p className="auth-loading">Loading account setup…</p>}
-            >
-              <AuthPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/forgot-password"
-          element={
-            <Suspense
-              fallback={<p className="auth-loading">Loading password reset…</p>}
-            >
-              <AuthPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/verify-email"
-          element={
-            <Suspense
-              fallback={<p className="auth-loading">Loading verification…</p>}
-            >
-              <AuthPage />
-            </Suspense>
-          }
-        />
-        <Route
-          path="/complete-profile"
-          element={
-            <Suspense
-              fallback={<p className="auth-loading">Loading your profile…</p>}
-            >
-              <CompleteProfilePage />
-            </Suspense>
-          }
-        />
-        <Route element={<StudentLayout />}>
-          <Route path="/dashboard" element={studentPage(<DashboardPage />)} />
-          <Route path="/library" element={studentPage(<LibraryPage />)} />
+    <MotionConfig reducedMotion="user">
+      <ToastProvider>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
           <Route
-            path="/admin/resources"
-            element={studentPage(<AdminDashboardPage />)}
+            path="/login"
+            element={
+              <Suspense
+                fallback={<p className="auth-loading">Loading sign in…</p>}
+              >
+                <AuthPage />
+              </Suspense>
+            }
           />
           <Route
-            path="/contribute"
-            element={studentPage(<FeatureStatusPage />)}
+            path="/register"
+            element={
+              <Suspense
+                fallback={<p className="auth-loading">Loading account setup…</p>}
+              >
+                <AuthPage />
+              </Suspense>
+            }
           />
           <Route
-            path="/my-submissions"
-            element={studentPage(<FeatureStatusPage />)}
+            path="/forgot-password"
+            element={
+              <Suspense
+                fallback={<p className="auth-loading">Loading password reset…</p>}
+              >
+                <AuthPage />
+              </Suspense>
+            }
           />
-        </Route>
-        <Route path="*" element={<LandingPage />} />
-      </Routes>
-    </ToastProvider>
+          <Route
+            path="/verify-email"
+            element={
+              <Suspense
+                fallback={<p className="auth-loading">Loading verification…</p>}
+              >
+                <AuthPage />
+              </Suspense>
+            }
+          />
+          <Route
+            path="/complete-profile"
+            element={
+              <Suspense
+                fallback={<p className="auth-loading">Loading your profile…</p>}
+              >
+                <CompleteProfilePage />
+              </Suspense>
+            }
+          />
+          <Route element={<StudentLayout />}>
+            <Route path="/dashboard" element={studentPage(<DashboardPage />)} />
+            <Route path="/library" element={studentPage(<LibraryPage />)} />
+            <Route
+              path="/admin/resources"
+              element={studentPage(<AdminDashboardPage />)}
+            />
+            <Route
+              path="/contribute"
+              element={studentPage(<FeatureStatusPage />)}
+            />
+            <Route
+              path="/my-submissions"
+              element={studentPage(<FeatureStatusPage />)}
+            />
+          </Route>
+          <Route path="*" element={<LandingPage />} />
+        </Routes>
+      </ToastProvider>
+    </MotionConfig>
   );
 }
