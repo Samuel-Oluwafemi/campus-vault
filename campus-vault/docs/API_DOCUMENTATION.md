@@ -37,6 +37,8 @@ The Cloudflare Worker currently implements:
   to 50 MB
 - `POST /api/v1/admin/resources` (legacy, Worker-buffered, 20 MB) and
   `POST /api/v1/admin/resources/import`
+- `DELETE /api/v1/admin/resources/:resourceId` for permanently deleting an
+  admin-managed resource and its stored PDF
 - `POST /api/v1/resources/:storageKey/preview` and
   `GET /api/v1/resources/:storageKey/download`
 
@@ -719,11 +721,15 @@ Restores an archived resource after the backend verifies that the file still exi
 
 **Access:** Admin.
 
-Permanent deletion should be restricted and protected by an explicit confirmation process.
+The admin resource center displays managed resources and requires explicit
+confirmation before deletion. The Worker verifies the resource record, removes
+the private Supabase object, and then deletes the Firestore record. This action
+is permanent; use it for duplicate or otherwise unwanted files.
 
-The default removal action should be archiving.
-
-If permanent deletion is implemented, the backend must consider retention requirements, audit history, backups, and storage cleanup.
+The current endpoint only accepts Firestore-backed resource IDs. Legacy files
+without resource metadata are not deletable from the admin resource center.
+The deletion is not written to a separate audit log, so use it only for
+intentional removals and retain project backups according to operational policy.
 
 ## 9. Admin academic management
 

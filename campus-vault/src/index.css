@@ -1861,6 +1861,67 @@ a:focus-visible {
   line-height: 1.75;
 }
 
+.admin-resource-management {
+  max-width: 960px;
+  margin-top: 24px;
+}
+
+.admin-resource-management__heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.admin-resource-management h2 {
+  margin: 0;
+  color: #1d2a3d;
+  font-size: clamp(22px, 3vw, 28px);
+  letter-spacing: -0.035em;
+}
+
+.admin-resource-management > p:not(.catalog-message):not(.catalog-error) {
+  margin-top: 12px;
+}
+
+.admin-resource-list {
+  display: grid;
+  gap: 12px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-resource-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 15px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.admin-resource-item__details {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.admin-resource-item__details strong {
+  overflow-wrap: anywhere;
+  color: #1d2a3d;
+  font-size: 14px;
+}
+
+.admin-resource-item__note {
+  color: #64748b;
+  font-size: 11px;
+}
+
 .feature-status-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2297,6 +2358,22 @@ a:focus-visible {
   background: #f7f9fa;
 }
 
+.button-danger {
+  border: 1px solid #efcaca;
+  background: #fff8f8;
+  color: #873e3e;
+}
+
+.button-danger:hover {
+  background: #fff0f0;
+}
+
+.admin-resource-management button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  transform: none;
+}
+
 .auth-alert {
   margin: 15px 0 0;
   padding: 11px 12px;
@@ -2561,6 +2638,12 @@ a:focus-visible {
 
   .feature-status-card {
     padding: 26px 21px;
+  }
+
+  .admin-resource-management__heading,
+  .admin-resource-item {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .hero {

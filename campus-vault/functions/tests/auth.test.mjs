@@ -656,3 +656,97 @@ test('creates a signed direct-upload URL for an admin PDF up to 50 MB', async ()
     globalThis.fetch = originalFetch;
   }
 });
+
+test('deletes an admin resource from storage and Firestore, and denies non-admins', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+    SUPABASE_URL: 'https://storage.example.test',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-storage-key',
+    SUPABASE_STORAGE_BUCKET: 'campus-vault-resources',
+  };
+  const app = createWorker(keySet);
+  const resourceId = 'c65a8a99-4c0c-4caa-a9b2-6dca3e6d4081';
+  const storageKey = `resource-${resourceId}-duplicate.pdf`;
+  const createdAt = '2026-03-01T10:00:00.000Z';
+  const profileFields = {
+    uid: firestoreValue('test-student'),
+    fullName: firestoreValue('Test Admin'),
+    email: firestoreValue('admin@example.test'),
+    departmentId: firestoreValue('geology'),
+    level: firestoreValue(300),
+    role: firestoreValue('admin'),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  };
+  const resourceFields = { storageKey: firestoreValue(storageKey) };
+  const deletionOrder = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (url.hostname === 'firestore.googleapis.com') {
+      const path = url.pathname;
+      if (path.endsWith('/documents/users/test-student')) {
+        return Response.json({ fields: profileFields });
+      }
+      if (path.endsWith(`/documents/resources/${resourceId}`) && (init.method ?? 'GET') === 'GET') {
+        return Response.json({ fields: resourceFields });
+      }
+      if (path.endsWith(`/documents/resources/${resourceId}`) && init.method === 'DELETE') {
+        deletionOrder.push('firestore');
+        return new Response(null, { status: 200 });
+      }
+      throw new Error(`Unexpected Firestore request: ${path}`);
+    }
+    if (url.hostname === 'storage.example.test') {
+      assert.equal(init.method, 'DELETE');
+      assert.equal(new Headers(init.headers).get('Authorization'), 'Bearer test-storage-key');
+      assert.deepEqual(JSON.parse(String(init.body)), { prefixes: [storageKey] });
+      deletionOrder.push('storage');
+      return Response.json({ message: 'deleted' });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const token = await createToken({ email: 'admin@example.test' });
+    const request = () => new Request(
+      `https://api.example.test/api/v1/admin/resources/${resourceId}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Origin: env.APP_ORIGIN,
+          Authorization: `Bearer ${token}`,
+        },
+      },
+    );
+
+    const response = await app.fetch(request(), integrationEnv);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      success: true,
+      data: { id: resourceId, deleted: true },
+    });
+    assert.deepEqual(deletionOrder, ['storage', 'firestore']);
+
+    profileFields.role = firestoreValue('student');
+    const nonAdminResponse = await app.fetch(request(), integrationEnv);
+    assert.equal(nonAdminResponse.status, 403);
+    assert.equal((await nonAdminResponse.json()).error.code, 'PERMISSION_DENIED');
+    assert.deepEqual(deletionOrder, ['storage', 'firestore']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

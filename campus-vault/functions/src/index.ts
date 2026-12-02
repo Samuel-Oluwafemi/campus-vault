@@ -626,6 +626,8 @@ export function createWorker(
     const isAdminResourceCreateRequest = url.pathname === '/api/v1/admin/resources' && request.method === 'POST';
     const isAdminResourceUploadIntentRequest = url.pathname === '/api/v1/admin/resources/upload-intent' && request.method === 'POST';
     const isAdminResourceImportRequest = url.pathname === '/api/v1/admin/resources/import' && request.method === 'POST';
+    const adminResourceDeleteMatch = url.pathname.match(/^\/api\/v1\/admin\/resources\/([^/]+)$/);
+    const isAdminResourceDeleteRequest = Boolean(adminResourceDeleteMatch && request.method === 'DELETE');
     const isResourceListRequest = url.pathname === '/api/v1/resources' && request.method === 'GET';
     const accessMatch = url.pathname.match(/^\/api\/v1\/resources\/([^/]+)\/(preview|download)$/);
     const isResourceAccessRequest = Boolean(accessMatch &&
@@ -635,6 +637,7 @@ export function createWorker(
       !isSubmissionCreateRequest && !isSubmissionListRequest && !isAdminResourceCreateRequest &&
       !isAdminResourceUploadIntentRequest &&
       !isAdminResourceImportRequest &&
+      !isAdminResourceDeleteRequest &&
       !isResourceListRequest && !isResourceAccessRequest) {
       const knownPath =
         url.pathname === '/api/v1/auth/session' ||
@@ -645,6 +648,7 @@ export function createWorker(
         url.pathname === '/api/v1/admin/resources' ||
         url.pathname === '/api/v1/admin/resources/upload-intent' ||
         url.pathname === '/api/v1/admin/resources/import' ||
+        /^\/api\/v1\/admin\/resources\/[^/]+$/.test(url.pathname) ||
         url.pathname === '/api/v1/resources' ||
         /^\/api\/v1\/resources\/[^/]+\/(preview|download)$/.test(url.pathname);
       return knownPath
@@ -658,15 +662,23 @@ export function createWorker(
     try {
       if (isSubmissionCreateRequest || isSubmissionListRequest || isAdminResourceCreateRequest ||
         isAdminResourceUploadIntentRequest ||
-        isAdminResourceImportRequest || isResourceListRequest || isResourceAccessRequest) {
+        isAdminResourceImportRequest || isAdminResourceDeleteRequest ||
+        isResourceListRequest || isResourceAccessRequest) {
         const profile = await readProfile(env, authentication.claims.sub);
         if (!profile.isActive) {
           return errorResponse('ACCOUNT_INACTIVE', 'This account is not active.', 403, origin, env);
         }
 
-        if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest) &&
+        if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest ||
+          isAdminResourceDeleteRequest) &&
           profile.role !== 'admin') {
-          return errorResponse('PERMISSION_DENIED', 'Only admins can publish resources.', 403, origin, env);
+          return errorResponse(
+            'PERMISSION_DENIED',
+            isAdminResourceDeleteRequest ? 'Only admins can delete resources.' : 'Only admins can publish resources.',
+            403,
+            origin,
+            env,
+          );
         }
         if ((isSubmissionCreateRequest || isSubmissionListRequest) && profile.role !== 'admin') {
           return errorResponse(
@@ -730,6 +742,45 @@ export function createWorker(
             success: true,
             data: { id: resourceId, title: input.data.title, fileName: normalizedFileName, approvalStatus: 'approved' },
           }, 201, origin, env);
+        }
+
+        if (isAdminResourceDeleteRequest && adminResourceDeleteMatch) {
+          let resourceId: string;
+          try {
+            resourceId = decodeURIComponent(adminResourceDeleteMatch[1]);
+          } catch {
+            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+          }
+          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId)) {
+            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+          }
+
+          const resourcePath = `resources/${encodeURIComponent(resourceId)}`;
+          const resourceResult = await firestoreRequest(env, resourcePath);
+          if (resourceResult.status === 404) {
+            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+          }
+          if (!resourceResult.ok) {
+            console.error('Firestore resource read before deletion failed.', resourceResult.status);
+            throw new ProfileStoreError('The resource could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
+          }
+
+          const resourceDocument = await resourceResult.json() as { fields?: Record<string, unknown> };
+          const storageKey = firestoreString(resourceDocument.fields ?? {}, 'storageKey');
+          if (!storageKey || storageKey.startsWith('/') || storageKey.includes('..') || storageKey.includes('\\')) {
+            throw new ProfileStoreError('The resource storage path is invalid.', 500, 'RESOURCE_METADATA_INVALID');
+          }
+
+          await removePrivateObject(env, storageKey);
+          const deleteResult = await firestoreRequest(env, resourcePath, { method: 'DELETE' });
+          if (!deleteResult.ok && deleteResult.status !== 404) {
+            console.error('Firestore resource deletion failed.', deleteResult.status);
+            throw new ProfileStoreError('The resource file was removed, but its record could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
+          }
+          return response({
+            success: true,
+            data: { id: resourceId, deleted: true },
+          }, 200, origin, env);
         }
 
         if (isAdminResourceUploadIntentRequest) {

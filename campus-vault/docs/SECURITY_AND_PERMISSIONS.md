@@ -171,6 +171,7 @@ The following matrix defines the initial permission model.
 | Manage academic sessions | No | No | Yes |
 | Manage user roles | No | No | Yes |
 | Archive resources | No | No | Yes |
+| Permanently delete managed resources | No | No | Yes |
 | View admin analytics | No | No | Yes |
 | View admin activity logs | No | No | Yes |
 
