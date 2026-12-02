@@ -46,16 +46,32 @@ export const firebaseAuthService = {
       email,
       password,
     );
-    await updateProfile(credential.user, { displayName: fullName });
+    let displayNameSaved = true;
+    try {
+      await updateProfile(credential.user, { displayName: fullName });
+    } catch (error) {
+      displayNameSaved = false;
+      console.error(
+        "[Campus Vault] Firebase account was created, but its display name could not be saved.",
+        getErrorCode(error) || "unknown",
+      );
+    }
+
+    let verificationEmailSent = true;
     try {
       await sendEmailVerification(credential.user);
     } catch (error) {
+      verificationEmailSent = false;
       console.error(
-        "[Campus Vault] Verification email could not be sent.",
-        getErrorCode(error),
+        "[Campus Vault] Firebase account was created, but its verification email could not be sent.",
+        getErrorCode(error) || "unknown",
       );
     }
-    return credential.user;
+    return {
+      user: credential.user,
+      displayNameSaved,
+      verificationEmailSent,
+    };
   },
 
   async login(email: string, password: string) {

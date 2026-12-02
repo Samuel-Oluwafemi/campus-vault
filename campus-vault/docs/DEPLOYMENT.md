@@ -27,6 +27,23 @@ values. Set `VITE_API_BASE_URL` to the deployed HTTPS Worker API base URL,
 including `/api/v1`. The local development value points to localhost and must
 not be used for a production deployment.
 
+## Firebase registration and profiles
+
+Firebase Authentication owns account creation, sign-in, and email verification.
+The registration form creates the Firebase user first, then attempts to save the
+display name and send a verification email. Failures in either follow-up step do
+not undo the account; the verification page reports what needs attention and
+allows the user to request another verification email.
+
+The Firestore profile is created separately through the authenticated Worker
+only after Firebase reports that the email is verified. Therefore, a new UID
+appearing in Firebase Authentication before a Firestore user profile exists is
+expected. After verification, the user completes their academic profile.
+
+In Firebase Authentication settings, authorize the production Netlify hostname
+and `localhost` for local development. Verification uses Firebase's default
+email action URL; do not add an unapproved custom continue URL.
+
 ## Cloudflare Worker
 
 The API is a separate Cloudflare Worker deployment, not part of Netlify's

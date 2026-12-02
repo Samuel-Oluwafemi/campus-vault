@@ -153,10 +153,11 @@ Example response:
 
 **Access:** Authenticated users with a verified email.
 
-Creates a student profile after Firebase Authentication registration. The
-backend assigns the authenticated user's UID and email, `student` role, active
-status, and timestamps; client role and status fields are never accepted.
-Creation is idempotent and returns an existing profile if one already exists.
+Creates a student profile after Firebase Authentication registration and email
+verification. The backend assigns the authenticated user's UID and email,
+`student` role, active status, and timestamps; client role and status fields are
+never accepted. Creation is idempotent and returns an existing profile if one
+already exists.
 
 Example request:
 

@@ -13,6 +13,10 @@ import { useToast } from '@/components/feedback/ToastProvider';
 type AuthMode = 'login' | 'register' | 'forgot' | 'verify';
 type AuthField = 'fullName' | 'email' | 'password' | 'confirmPassword';
 type AuthFieldErrors = Partial<Record<AuthField, string>>;
+type AuthNavigationState = {
+  registrationNotice?: string;
+  registrationWarning?: boolean;
+};
 
 const passwordRequirements = [
   { label: 'At least 8 characters', test: (value: string) => value.length >= 8 },
@@ -57,6 +61,7 @@ export default function AuthPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   const mode = getMode(location.pathname);
+  const routeState = location.state as AuthNavigationState | null;
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [email, setEmail] = useState('');
@@ -179,11 +184,25 @@ export default function AuthPage() {
     setBusy(true);
     try {
       if (mode === 'register') {
-        const account = await firebaseAuthService.register(fullName.trim(), email.trim(), password);
-        setUser(account);
+        const registration = await firebaseAuthService.register(fullName.trim(), email.trim(), password);
+        setUser(registration.user);
         showToast('Account created successfully.');
-        navigate('/verify-email', { replace: true });
-        setNotice('Your account is ready. Check your inbox for the verification link.');
+        const followUpMessages = [];
+        if (!registration.verificationEmailSent) {
+          followUpMessages.push('Firebase could not send the verification email. Use “Resend verification link” on this page to try again.');
+        }
+        if (!registration.displayNameSaved) {
+          followUpMessages.push('Your name could not be saved to the Firebase account. You can enter it when completing your student profile.');
+        }
+        navigate('/verify-email', {
+          replace: true,
+          state: {
+            registrationNotice: followUpMessages.length
+              ? `Your account was created. ${followUpMessages.join(' ')}`
+              : 'Your account was created. Check your inbox for the verification link.',
+            registrationWarning: followUpMessages.length > 0,
+          } satisfies AuthNavigationState,
+        });
       } else if (mode === 'login') {
         const account = await firebaseAuthService.login(email.trim(), password);
         setUser(account);
@@ -502,6 +521,14 @@ export default function AuthPage() {
 
         {error && <p className="auth-alert auth-alert-error" role="alert">{error}</p>}
         {notice && <p className="auth-alert auth-alert-success" role="status">{notice}</p>}
+        {mode === 'verify' && routeState?.registrationNotice && (
+          <p
+            className={`auth-alert ${routeState.registrationWarning ? 'auth-alert-error' : 'auth-alert-success'}`}
+            role={routeState.registrationWarning ? 'alert' : 'status'}
+          >
+            {routeState.registrationNotice}
+          </p>
+        )}
 
         <div className="auth-switch">
           {mode === 'register' ? (

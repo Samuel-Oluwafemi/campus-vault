@@ -24,6 +24,8 @@ const resourcePageSchema = z.object({
   nextCursor: z.string().nullable(),
 });
 
+type LibraryResource = z.infer<typeof resourceSchema>;
+
 const resourceTypes = [
   ['lecture-note', 'Lecture notes'],
   ['past-question', 'Past questions'],
@@ -33,10 +35,14 @@ const resourceTypes = [
   ['other', 'Other'],
 ] as const;
 
+function normalizeCourseCode(code: string) {
+  return code.trim().replace(/\s+/g, ' ').toUpperCase();
+}
+
 export default function LibraryPage() {
   const [searchParams] = useSearchParams();
   const [courses, setCourses] = useState<CatalogCourse[]>([]);
-  const [resources, setResources] = useState<z.infer<typeof resourceSchema>[]>([]);
+  const [resources, setResources] = useState<LibraryResource[]>([]);
   const [resourceLoading, setResourceLoading] = useState(true);
   const [resourceError, setResourceError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -81,17 +87,46 @@ export default function LibraryPage() {
 
   const visibleResources = useMemo(() => {
     const term = search.trim().toLowerCase();
+    const selectedCourse = courses.find((item) => item.id === courseId);
     return resources.filter((resource) => {
-      const course = courses.find((item) => item.id === resource.courseId);
+      const course = courses.find((item) => item.id === resource.courseId)
+        ?? courses.find((item) => normalizeCourseCode(item.code) === normalizeCourseCode(resource.courseId));
       return (!department || resource.departmentId === department)
         && (!level || resource.level === Number(level))
         && (!semester || resource.semester === semester)
-        && (!courseId || resource.courseId === courseId || course?.code === resource.courseId)
+        && (!courseId || resource.courseId === courseId
+          || (selectedCourse && normalizeCourseCode(resource.courseId) === normalizeCourseCode(selectedCourse.code)))
         && (!resourceType || resource.resourceType === resourceType)
-        && (!term || [resource.title, resource.description, resource.fileName, course?.code]
+        && (!term || [resource.title, resource.description, resource.fileName, resource.courseId, course?.code]
           .some((value) => value?.toLowerCase().includes(term)));
     });
   }, [resources, courses, department, level, semester, courseId, resourceType, search]);
+
+  const resourceGroups = useMemo(() => {
+    const groups = new Map<string, {
+      courseCode: string;
+      courseTitle: string | null;
+      resources: LibraryResource[];
+    }>();
+
+    for (const resource of visibleResources) {
+      const course = courses.find((item) => item.id === resource.courseId)
+        ?? courses.find((item) => normalizeCourseCode(item.code) === normalizeCourseCode(resource.courseId));
+      const courseReference = resource.courseId.trim();
+      const groupKey = course?.id ?? (courseReference ? normalizeCourseCode(courseReference) : 'unassigned');
+      const group = groups.get(groupKey) ?? {
+        courseCode: course?.code ?? (courseReference || 'Course not assigned'),
+        courseTitle: course?.title ?? null,
+        resources: [],
+      };
+      group.resources.push(resource);
+      groups.set(groupKey, group);
+    }
+
+    return [...groups.entries()]
+      .map(([key, group]) => ({ key, ...group }))
+      .sort((a, b) => a.courseCode.localeCompare(b.courseCode));
+  }, [visibleResources, courses]);
 
   async function openResource(resourceId: string, kind: 'preview' | 'download') {
     try {
@@ -213,28 +248,45 @@ export default function LibraryPage() {
         ) : resourceError ? (
           <p className="catalog-error" role="alert">{resourceError}</p>
         ) : visibleResources.length ? (
-          <div className="catalog-grid">
-            {visibleResources.map((resource) => (
-              <article className="catalog-course" key={resource.id}>
-                <div className="catalog-course-topline">
-                  <span className="catalog-course-code">{resource.resourceType}</span>
-                  <span className="catalog-status">Approved</span>
+          <div className="resource-course-groups">
+            {resourceGroups.map((group) => (
+              <details className="resource-course-group" key={group.key}>
+                <summary>
+                  <span className="resource-course-group-name">
+                    <strong>{group.courseCode}</strong>
+                    {group.courseTitle && <span>{group.courseTitle}</span>}
+                  </span>
+                  <span className="resource-count">
+                    {group.resources.length} {group.resources.length === 1 ? 'material' : 'materials'}
+                  </span>
+                </summary>
+                <div className="catalog-grid">
+                  {group.resources.map((resource) => (
+                    <article className="catalog-course" key={resource.id}>
+                      <div className="catalog-course-topline">
+                        <span className="catalog-course-code">
+                          {resourceTypes.find(([value]) => value === resource.resourceType)?.[1] ?? resource.resourceType}
+                        </span>
+                        <span className="catalog-status">Approved</span>
+                      </div>
+                      <h3>{resource.title}</h3>
+                      {resource.description && <p>{resource.description}</p>}
+                      <dl>
+                        <div><dt>Level</dt><dd>{resource.level}</dd></div>
+                        <div><dt>File</dt><dd>{resource.fileName}</dd></div>
+                      </dl>
+                      <div className="feature-status-actions">
+                        <button className="button button-primary" type="button" onClick={() => void openResource(resource.id, 'preview')}>
+                          Preview
+                        </button>
+                        <button className="button button-secondary" type="button" onClick={() => void openResource(resource.id, 'download')}>
+                          Download
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
-                <h3>{resource.title}</h3>
-                {resource.description && <p>{resource.description}</p>}
-                <dl>
-                  <div><dt>Level</dt><dd>{resource.level}</dd></div>
-                  <div><dt>File</dt><dd>{resource.fileName}</dd></div>
-                </dl>
-                <div className="feature-status-actions">
-                  <button className="button button-primary" type="button" onClick={() => void openResource(resource.id, 'preview')}>
-                    Preview
-                  </button>
-                  <button className="button button-secondary" type="button" onClick={() => void openResource(resource.id, 'download')}>
-                    Download
-                  </button>
-                </div>
-              </article>
+              </details>
             ))}
           </div>
         ) : (
