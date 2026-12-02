@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import SiteHeader from '@/components/layout/SiteHeader';
 import { Link } from 'react-router-dom';
 import { useAuthUser } from '@/hooks/useAuthUser';
@@ -8,6 +9,8 @@ const resourceTypes = [
   { number: '02', title: 'Past questions', detail: 'Prepare with relevant examples.' },
   { number: '03', title: 'Handouts & tests', detail: 'Find supporting study materials.' },
 ];
+
+const libraryDemoStages = ['department', 'level', 'course', 'materials', 'resource', 'preview', 'download'];
 
 const steps = [
   {
@@ -29,6 +32,12 @@ const steps = [
 
 export default function LandingPage() {
   const auth = useAuthUser();
+  const [activeDemoStep, setActiveDemoStep] = useState(0);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() =>
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
   const authenticatedAction = auth.status === 'loading'
     ? null
     : auth.status === 'signedIn'
@@ -36,6 +45,24 @@ export default function LandingPage() {
       ? { href: '/library', label: 'Open the library' }
       : { href: '/verify-email', label: 'Verify your email' }
     : { href: '/register', label: 'Get started' };
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const updatePreference = () => setPrefersReducedMotion(mediaQuery.matches);
+
+    mediaQuery.addEventListener('change', updatePreference);
+    return () => mediaQuery.removeEventListener('change', updatePreference);
+  }, []);
+
+  useEffect(() => {
+    if (prefersReducedMotion) return undefined;
+
+    const intervalId = window.setInterval(() => {
+      setActiveDemoStep((currentStep) => (currentStep + 1) % libraryDemoStages.length);
+    }, 2400);
+
+    return () => window.clearInterval(intervalId);
+  }, [prefersReducedMotion]);
 
   return (
     <div id="top" className="site-shell">
@@ -66,7 +93,11 @@ export default function LandingPage() {
             </div>
           </div>
 
-          <div className="hero-visual" aria-label="Campus Vault resource organisation preview">
+          <div
+            className="hero-visual"
+            role="group"
+            aria-label="Preview: choose Geology, select the 300 level, open GLY 314, then preview or download a material."
+          >
             <div className="visual-topline">
               <span className="visual-label">A clearer way to study</span>
               <span className="visual-status"><span /> Designed around courses</span>
@@ -80,25 +111,77 @@ export default function LandingPage() {
                 <span className="book-mark" aria-hidden="true">⌂</span>
               </div>
               <div className="academic-path" aria-label="Academic organisation">
-                <span>Department</span><b>›</b><span>Level</span><b>›</b><span>Course</span>
+                <span className={activeDemoStep === 0 ? 'is-current' : activeDemoStep > 0 ? 'is-complete' : ''}>
+                  <small>Department</small><strong>Geology</strong>
+                </span>
+                <b aria-hidden="true">›</b>
+                <span className={activeDemoStep === 1 ? 'is-current' : activeDemoStep > 1 ? 'is-complete' : ''}>
+                  <small>Level</small><strong>300 level</strong>
+                </span>
+                <b aria-hidden="true">›</b>
+                <span className={activeDemoStep === 2 ? 'is-current' : activeDemoStep > 2 ? 'is-complete' : ''}>
+                  <small>Course</small><strong>GLY 314</strong>
+                </span>
               </div>
               <div className="visual-divider" />
+              <div className={`demo-course-row ${activeDemoStep >= 2 ? 'is-visible' : ''} ${activeDemoStep === 2 ? 'is-current' : activeDemoStep > 2 ? 'is-complete' : ''}`}>
+                <span>COURSE MATERIALS</span>
+                <strong>GLY 314</strong>
+              </div>
               <p className="visual-section-title">Materials, thoughtfully organised</p>
-              <div className="resource-preview-list">
+              <div className={`resource-preview-list ${activeDemoStep >= 3 ? 'is-visible' : ''}`}>
                 {resourceTypes.map((resource) => (
-                  <div className="resource-preview" key={resource.number}>
+                  <div
+                    className={`resource-preview ${activeDemoStep >= 4 && resource.number === '01' ? 'is-current' : ''}`}
+                    key={resource.number}
+                  >
                     <span className="resource-number">{resource.number}</span>
                     <span className="resource-copy">
                       <strong>{resource.title}</strong>
                       <small>{resource.detail}</small>
                     </span>
-                    <span className="resource-arrow" aria-hidden="true">↗</span>
+                    {activeDemoStep >= 4 && resource.number === '01' ? (
+                      <span className="resource-demo-actions" aria-hidden="true">
+                        <span>Preview</span><span>Download</span>
+                      </span>
+                    ) : (
+                      <span className="resource-arrow" aria-hidden="true">↗</span>
+                    )}
                   </div>
                 ))}
               </div>
-              <p className="preview-caption">A product direction preview — course resources are not available yet.</p>
+              {activeDemoStep === 5 && (
+                <div className="demo-file-preview" aria-hidden="true">
+                  <div className="demo-file-preview-heading">
+                    <span>GLY 314 Lecture Note.pdf</span>
+                    <span>×</span>
+                  </div>
+                  <div className="demo-pdf-sheet">
+                    <strong>Lecture Notes</strong>
+                    <span className="demo-pdf-line demo-pdf-line-short" />
+                    <span className="demo-pdf-line" />
+                    <span className="demo-pdf-line" />
+                    <span className="demo-pdf-line demo-pdf-line-mid" />
+                    <span className="demo-pdf-line" />
+                    <span className="demo-pdf-line demo-pdf-line-short" />
+                    <small>Page 1 of 12</small>
+                  </div>
+                </div>
+              )}
+              {activeDemoStep === 6 && (
+                <div className="demo-download-toast" aria-hidden="true">
+                  <span className="demo-download-check">✓</span>
+                  <span><strong>Download started</strong><small>GLY 314 Lecture Note.pdf</small></span>
+                </div>
+              )}
+              <div className="demo-cursor" data-step={activeDemoStep} aria-hidden="true">
+                <svg width="18" height="21" viewBox="0 0 18 21" fill="none">
+                  <path d="M2 1.5v15l4-3.7 3.2 6 2.5-1.3-3.1-5.7h5.1L2 1.5Z" fill="#1D2B40" stroke="white" strokeWidth="1.3" strokeLinejoin="round" />
+                </svg>
+                <span className="demo-cursor-ripple" key={activeDemoStep} />
+              </div>
+              <p className="preview-caption">Example journey: choose a department, open a course, then view its materials.</p>
             </div>
-            <div className="visual-footnote"><span>01</span> ORGANISE <i /> <span>02</span> REVIEW <i /> <span>03</span> LEARN</div>
           </div>
         </section>
 
