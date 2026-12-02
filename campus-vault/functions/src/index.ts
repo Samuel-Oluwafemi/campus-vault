@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, errors as joseErrors, importPKCS8, jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
-import { provisionalGeologyCourses, provisionalGeologyPastQuestionReferences } from './catalog.ts';
+import { provisionalGeologyCourses, provisionalGeologyPastQuestionReferences, type CourseCatalogEntry } from './catalog.ts';
 import type { PrivateStorageObject, SupabaseStorageEnv } from './supabaseStorage.ts';
 import { createPrivateSignedUrl, createPrivateSignedUploadUrl, listPrivateObjects, removePrivateObject, uploadPrivateObject, SupabaseStorageError } from './supabaseStorage.ts';
 
@@ -53,6 +53,13 @@ const adminResourceFormSchema = z.object({
   semester: z.enum(['first', 'second']),
   academicSessionId: z.string().trim().min(1).max(30),
   resourceType: z.enum(['lecture-note', 'past-question', 'test-question', 'handout', 'study-material', 'other']),
+}).strict();
+
+const createAdminCourseSchema = z.object({
+  code: z.string().trim().min(5).max(12).regex(/^GLY[\s-]*\d{2,3}$/i),
+  title: z.string().trim().min(3).max(120),
+  level: z.union([z.literal(100), z.literal(200), z.literal(300), z.literal(400), z.literal(500)]),
+  semester: z.enum(['first', 'second']),
 }).strict();
 
 const adminResourceUploadIntentSchema = adminResourceFormSchema.extend({
@@ -283,6 +290,16 @@ function parseFirestoreProfile(value: unknown, expectedUid: string): UserProfile
   return profile.data;
 }
 
+function effectiveProfileRole(profile: UserProfile, env: Env): UserProfile {
+  const adminEmails = (env.ADMIN_EMAILS ?? '')
+    .split(',')
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  return adminEmails.includes(profile.email.toLowerCase())
+    ? { ...profile, role: 'admin' }
+    : profile;
+}
+
 async function getGoogleAccessToken(env: Env): Promise<string> {
   if (cachedGoogleToken && cachedGoogleToken.expiresAt > Date.now() + 60_000) {
     return cachedGoogleToken.token;
@@ -377,14 +394,7 @@ async function readProfile(env: Env, uid: string): Promise<UserProfile> {
     throw new ProfileStoreError('The user profile could not be loaded.', 503, 'FIRESTORE_UNAVAILABLE');
   }
   const profile = parseFirestoreProfile(await result.json(), uid);
-  const adminEmails = (env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean);
-  if (adminEmails.includes(profile.email.toLowerCase())) {
-    return { ...profile, role: 'admin' };
-  }
-  return profile;
+  return effectiveProfileRole(profile, env);
 }
 
 export function firestoreValue(value: string | number | boolean | null): Record<string, unknown> {
@@ -414,20 +424,93 @@ function firestoreTimestamp(fields: Record<string, unknown>, name: string): stri
   return typeof value?.timestampValue === 'string' ? value.timestampValue : null;
 }
 
+function normalizeCourseCode(code: string): string {
+  return code.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+function mapFirestoreCourse(
+  document: { id: string; fields: Record<string, unknown> },
+  resourceCourseCodes: Set<string>,
+): CourseCatalogEntry | null {
+  const code = firestoreString(document.fields, 'code');
+  const title = firestoreString(document.fields, 'title');
+  const departmentId = firestoreString(document.fields, 'departmentId');
+  const level = firestoreNumber(document.fields, 'level', Number.NaN);
+  const semester = firestoreString(document.fields, 'semester');
+  const isActive = document.fields.isActive as { booleanValue?: unknown } | undefined;
+
+  if (isActive?.booleanValue === false) return null;
+  if (
+    !code ||
+    !title ||
+    departmentId !== 'geology' ||
+    ![100, 200, 300, 400, 500].includes(level) ||
+    (semester !== 'first' && semester !== 'second') ||
+    typeof isActive?.booleanValue !== 'boolean'
+  ) {
+    throw new ProfileStoreError('A published course record is invalid.', 503, 'COURSE_INVALID');
+  }
+
+  const normalizedCode = normalizeCourseCode(code);
+  return {
+    id: document.id,
+    departmentId: 'geology',
+    code,
+    title,
+    level: level as 100 | 200 | 300 | 400 | 500,
+    semester,
+    status: 'published',
+    levelInferred: false,
+    sourceFiles: [],
+    resourcesAvailable: resourceCourseCodes.has(normalizedCode) ||
+      resourceCourseCodes.has(normalizeCourseCode(document.id)),
+  };
+}
+
 async function listFirestoreDocuments(env: Env, collection: string): Promise<Array<{ id: string; fields: Record<string, unknown> }>> {
   const result = await firestoreRequest(env, `${collection}?pageSize=100`);
   if (result.status === 404) {
     return [];
   }
   if (!result.ok) {
-    console.error('Firestore resource collection read failed.', result.status);
-    throw new ProfileStoreError('The resource records could not be loaded.', 503, 'FIRESTORE_UNAVAILABLE');
+    console.error(`Firestore ${collection} collection read failed.`, result.status);
+    const label = collection === 'users'
+      ? 'user profiles'
+      : collection === 'resources'
+        ? 'resource records'
+        : `${collection} records`;
+    throw new ProfileStoreError(`The ${label} could not be loaded.`, 503, 'FIRESTORE_UNAVAILABLE');
   }
   const payload = await result.json() as { documents?: Array<{ name?: string; fields?: Record<string, unknown> }> };
   return (payload.documents ?? []).map((document) => ({
     id: document.name?.split('/').pop() ?? '',
     fields: document.fields ?? {},
   })).filter((document) => document.id);
+}
+
+async function listRecentUserDocuments(env: Env): Promise<Array<{ id: string; fields: Record<string, unknown> }>> {
+  const result = await firestoreRequest(env, ':runQuery', {
+    method: 'POST',
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'users' }],
+        orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }],
+        limit: 100,
+      },
+    }),
+  });
+  if (!result.ok) {
+    console.error('Firestore recent user query failed.', result.status);
+    throw new ProfileStoreError('Recent user profiles could not be loaded.', 503, 'FIRESTORE_UNAVAILABLE');
+  }
+  const documents = await result.json() as Array<{
+    document?: { name?: string; fields?: Record<string, unknown> };
+  }>;
+  return documents.flatMap((entry) => {
+    const document = entry.document;
+    const id = document?.name?.split('/').pop() ?? '';
+    return id ? [{ id, fields: document?.fields ?? {} }] : [];
+  });
 }
 
 function mapFirestoreResource(
@@ -602,20 +685,37 @@ export function createWorker(
           env,
         );
       }
-      return response(
-        {
-          success: true,
-          data: {
-            departmentId: 'geology',
-            status: 'provisional',
-            courses: provisionalGeologyCourses,
-            unassignedPastQuestionReferences: provisionalGeologyPastQuestionReferences,
+      try {
+        const [courseDocuments, resourceDocuments] = await Promise.all([
+          listFirestoreDocuments(env, 'courses'),
+          listFirestoreDocuments(env, 'resources'),
+        ]);
+        const resourceCourseCodes = new Set(
+          resourceDocuments
+            .map((document) => firestoreString(document.fields, 'courseId'))
+            .filter((code): code is string => Boolean(code))
+            .map(normalizeCourseCode),
+        );
+        const publishedCourses = courseDocuments
+          .map((document) => mapFirestoreCourse(document, resourceCourseCodes))
+          .filter((course): course is CourseCatalogEntry => Boolean(course));
+        return response(
+          {
+            success: true,
+            data: {
+              departmentId: 'geology',
+              status: publishedCourses.length ? 'mixed' : 'provisional',
+              courses: [...provisionalGeologyCourses, ...publishedCourses],
+              unassignedPastQuestionReferences: provisionalGeologyPastQuestionReferences,
+            },
           },
-        },
-        200,
-        origin,
-        env,
-      );
+          200,
+          origin,
+          env,
+        );
+      } catch (error) {
+        return profileStoreErrorResponse(error, origin, env);
+      }
     }
 
     const isSessionRequest = url.pathname === '/api/v1/auth/session' && request.method === 'GET';
@@ -626,6 +726,8 @@ export function createWorker(
     const isAdminResourceCreateRequest = url.pathname === '/api/v1/admin/resources' && request.method === 'POST';
     const isAdminResourceUploadIntentRequest = url.pathname === '/api/v1/admin/resources/upload-intent' && request.method === 'POST';
     const isAdminResourceImportRequest = url.pathname === '/api/v1/admin/resources/import' && request.method === 'POST';
+    const isAdminCourseCreateRequest = url.pathname === '/api/v1/admin/courses' && request.method === 'POST';
+    const isAdminUsersListRequest = url.pathname === '/api/v1/admin/users' && request.method === 'GET';
     const adminResourceDeleteMatch = url.pathname.match(/^\/api\/v1\/admin\/resources\/([^/]+)$/);
     const isAdminResourceDeleteRequest = Boolean(adminResourceDeleteMatch && request.method === 'DELETE');
     const isResourceListRequest = url.pathname === '/api/v1/resources' && request.method === 'GET';
@@ -637,6 +739,8 @@ export function createWorker(
       !isSubmissionCreateRequest && !isSubmissionListRequest && !isAdminResourceCreateRequest &&
       !isAdminResourceUploadIntentRequest &&
       !isAdminResourceImportRequest &&
+      !isAdminCourseCreateRequest &&
+      !isAdminUsersListRequest &&
       !isAdminResourceDeleteRequest &&
       !isResourceListRequest && !isResourceAccessRequest) {
       const knownPath =
@@ -648,6 +752,8 @@ export function createWorker(
         url.pathname === '/api/v1/admin/resources' ||
         url.pathname === '/api/v1/admin/resources/upload-intent' ||
         url.pathname === '/api/v1/admin/resources/import' ||
+        url.pathname === '/api/v1/admin/courses' ||
+        url.pathname === '/api/v1/admin/users' ||
         /^\/api\/v1\/admin\/resources\/[^/]+$/.test(url.pathname) ||
         url.pathname === '/api/v1/resources' ||
         /^\/api\/v1\/resources\/[^/]+\/(preview|download)$/.test(url.pathname);
@@ -663,6 +769,7 @@ export function createWorker(
       if (isSubmissionCreateRequest || isSubmissionListRequest || isAdminResourceCreateRequest ||
         isAdminResourceUploadIntentRequest ||
         isAdminResourceImportRequest || isAdminResourceDeleteRequest ||
+        isAdminCourseCreateRequest || isAdminUsersListRequest ||
         isResourceListRequest || isResourceAccessRequest) {
         const profile = await readProfile(env, authentication.claims.sub);
         if (!profile.isActive) {
@@ -670,11 +777,15 @@ export function createWorker(
         }
 
         if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest ||
-          isAdminResourceDeleteRequest) &&
+          isAdminResourceDeleteRequest || isAdminCourseCreateRequest || isAdminUsersListRequest) &&
           profile.role !== 'admin') {
           return errorResponse(
             'PERMISSION_DENIED',
-            isAdminResourceDeleteRequest ? 'Only admins can delete resources.' : 'Only admins can publish resources.',
+            isAdminResourceDeleteRequest
+              ? 'Only admins can delete resources.'
+              : isAdminUsersListRequest
+                ? 'Only admins can view user profiles.'
+                : 'Only admins can publish resources or courses.',
             403,
             origin,
             env,
@@ -688,6 +799,92 @@ export function createWorker(
             origin,
             env,
           );
+        }
+
+        if (isAdminUsersListRequest) {
+          const users = (await listRecentUserDocuments(env))
+            .map((document) => effectiveProfileRole(
+              parseFirestoreProfile({ fields: document.fields }, document.id),
+              env,
+            ))
+            .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+          return response({
+            success: true,
+            data: { items: users, nextCursor: null },
+          }, 200, origin, env);
+        }
+
+        if (isAdminCourseCreateRequest) {
+          const body = await request.json().catch(() => null);
+          const input = createAdminCourseSchema.safeParse(body);
+          if (!input.success) {
+            return errorResponse(
+              'VALIDATION_ERROR',
+              'Check the course code, title, level, and semester.',
+              422,
+              origin,
+              env,
+            );
+          }
+
+          const courseNumber = input.data.code.match(/\d{2,3}$/)?.[0];
+          if (!courseNumber) {
+            return errorResponse('VALIDATION_ERROR', 'Enter a Geology course code such as GLY 101.', 422, origin, env);
+          }
+          const code = `GLY ${courseNumber}`;
+          const normalizedCode = normalizeCourseCode(code);
+          const courses = await listFirestoreDocuments(env, 'courses');
+          const duplicate = provisionalGeologyCourses.some(
+            (course) => normalizeCourseCode(course.code) === normalizedCode,
+          ) || courses.some((course) =>
+            normalizeCourseCode(firestoreString(course.fields, 'code') ?? '') === normalizedCode,
+          );
+          if (duplicate) {
+            return errorResponse('CONFLICT', `${code} already exists in the Geology course catalog.`, 409, origin, env);
+          }
+
+          const id = normalizedCode;
+          const now = new Date().toISOString();
+          const fields = {
+            code: firestoreValue(code),
+            title: firestoreValue(input.data.title),
+            departmentId: firestoreValue('geology'),
+            level: firestoreValue(input.data.level),
+            semester: firestoreValue(input.data.semester),
+            isActive: firestoreValue(true),
+            createdAt: { timestampValue: now },
+            updatedAt: { timestampValue: now },
+          };
+          const createResult = await firestoreRequest(
+            env,
+            `courses?documentId=${encodeURIComponent(id)}`,
+            { method: 'POST', body: JSON.stringify({ fields }) },
+          );
+          if (createResult.status === 409) {
+            return errorResponse('CONFLICT', `${code} already exists in the Geology course catalog.`, 409, origin, env);
+          }
+          if (!createResult.ok) {
+            console.error('Firestore course create failed.', createResult.status);
+            throw new ProfileStoreError(
+              'The course could not be published. Confirm the Worker service account can create Firestore entities.',
+              503,
+              'COURSE_CREATE_FAILED',
+            );
+          }
+
+          const course: CourseCatalogEntry = {
+            id,
+            departmentId: 'geology',
+            code,
+            title: input.data.title,
+            level: input.data.level,
+            semester: input.data.semester,
+            status: 'published',
+            levelInferred: false,
+            sourceFiles: [],
+            resourcesAvailable: false,
+          };
+          return response({ success: true, data: course }, 201, origin, env);
         }
 
         if (isAdminResourceImportRequest) {

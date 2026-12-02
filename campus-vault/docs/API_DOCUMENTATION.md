@@ -32,6 +32,7 @@ The Cloudflare Worker currently implements:
 - `GET /api/v1/health`, `GET /api/v1/courses`
 - `GET /api/v1/auth/session`, `POST /api/v1/auth/profile`, and
   `PATCH /api/v1/auth/profile`
+- `POST /api/v1/admin/courses` and `GET /api/v1/admin/users`
 - `GET /api/v1/resources`
 - `POST /api/v1/admin/resources/upload-intent` for direct admin PDF uploads up
   to 50 MB
@@ -274,12 +275,14 @@ at `GET /courses?departmentId=geology`. Its records are derived from reference f
 not an official course handbook. Course titles and semesters are unverified, level 300 is
 inferred from course-code prefixes, and listed filenames are not hosted resources. It also
 returns level-wide past-question filenames that cannot be mapped to an individual course.
-This endpoint does not read from Firestore; other department IDs return `404`.
+The endpoint also includes admin-published Geology courses stored in Firestore and
+sets `resourcesAvailable` when matching library records exist. Other department IDs
+return `404`.
 
 The query parameters below describe the planned full catalog API. Filters other than
 `departmentId` are not currently implemented by this provisional endpoint.
 
-Supported query parameters:
+Proposed query parameters (not currently supported):
 
 | Parameter | Description |
 |---|---|
@@ -753,6 +756,13 @@ These endpoints allow admins to maintain the academic structure.
 | PATCH | `/admin/courses/:id` | Update course |
 | POST | `/admin/courses/:id/archive` | Archive course |
 
+The Worker currently implements `POST /admin/courses` for publishing a new
+Geology course. It validates the course code, title, level, and semester, rejects
+duplicate codes, and stores the record in Firestore. The public course catalog
+combines these published courses with the existing provisional Geology catalog.
+Course publishing requires the Worker service account to have Firestore entity
+create access; listing the catalog and signup profiles requires entity list access.
+
 ### Academic sessions
 
 | Method | Endpoint | Purpose |
@@ -771,6 +781,11 @@ The backend must prevent invalid references and accidental deletion of academic 
 `GET /admin/users`
 
 **Access:** Admin.
+
+The implemented route returns up to 100 profiles, newest first, for the admin
+dashboard's recent-signups view. It includes profile contact and academic fields
+and account verification/status metadata. Account editing and role changes are
+not implemented by this route.
 
 Supported query parameters:
 

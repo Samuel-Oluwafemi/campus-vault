@@ -90,11 +90,13 @@ export default function StudentLayout() {
     return <main className="student-loading" role="status">Loading your student space…</main>;
   }
 
+  const isAdminRoute = location.pathname.startsWith('/admin/');
+
   return (
     <div className="student-shell">
-      <SiteHeader />
+      {!isAdminRoute && <SiteHeader />}
       <Outlet context={{ profile } satisfies StudentOutletContext} />
-      <SiteFooter />
+      {!isAdminRoute && <SiteFooter />}
     </div>
   );
 }

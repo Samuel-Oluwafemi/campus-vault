@@ -170,15 +170,13 @@ export default function AdminUploadPage() {
   }
 
   return (
-    <main className="student-page">
-      <div className="student-page-heading">
+    <div className="admin-library-panel">
+      <section className="feature-status-card admin-upload-card" aria-label="Admin resource upload form">
         <div>
-          <p className="eyebrow">ADMIN RESOURCE CENTER</p>
-          <h1>Publish course resources.</h1>
+          <p className="eyebrow">UPLOAD AND PUBLISH</p>
+          <h2>Publish a resource</h2>
           <p>Upload a PDF directly to the approved library, organized by level and course.</p>
         </div>
-      </div>
-      <section className="feature-status-card" aria-label="Admin resource upload form">
         <form className="submission-form" onSubmit={submit}>
           <label>Resource title<input name="title" required minLength={3} maxLength={120} /></label>
           <label>Description<textarea name="description" maxLength={500} rows={4} /></label>
@@ -254,6 +252,6 @@ export default function AdminUploadPage() {
           <p className="catalog-message">No published resources found.</p>
         )}
       </section>
-    </main>
+    </div>
   );
 }

@@ -3,10 +3,10 @@ export interface CourseCatalogEntry {
   departmentId: 'geology';
   code: string;
   title: string | null;
-  level: 300;
+  level: 100 | 200 | 300 | 400 | 500;
   semester: string | null;
-  status: 'provisional';
-  levelInferred: true;
+  status: 'provisional' | 'published';
+  levelInferred: boolean;
   sourceFiles: string[];
   resourcesAvailable: boolean;
 }

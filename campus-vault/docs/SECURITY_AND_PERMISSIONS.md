@@ -141,6 +141,7 @@ An administrator can:
 - Manage user roles.
 - Deactivate accounts.
 - View administrative activity.
+- View recent user signups.
 - Monitor resource and storage statistics.
 
 Administrator permissions must be explicitly granted through a trusted backend process.
@@ -413,6 +414,23 @@ Cloudflare Workers will use trusted server-side Firestore access for protected o
 Server-side Firebase Admin SDK or equivalent privileged service access bypasses Firestore Security Rules. Therefore, the backend must independently enforce all authentication, role, ownership, and validation checks.
 
 The example rules above are intentionally restrictive. They should not be deployed unchanged if the frontend needs direct profile updates or other client writes. Those operations should either receive carefully defined rules or go through the backend.
+
+## 7.3 Worker service-account permissions
+
+The Cloudflare Worker uses a Google service account for Firestore REST requests.
+Grant only the required permissions to that account:
+
+| Permission | Purpose |
+|---|---|
+| `datastore.entities.get` | Read the authenticated user's profile and resource records |
+| `datastore.entities.list` | List published courses, resources, and recent user profiles |
+| `datastore.entities.create` | Create user profiles, published resources, and admin-published courses |
+| `datastore.entities.update` | Update a user's academic profile |
+| `datastore.entities.delete` | Remove the Firestore record for an admin-deleted resource |
+
+Course publishing and signup listing are available only through the authenticated,
+admin-checked Worker routes. The browser never receives the service-account
+credentials or writes directly to Firestore.
 
 ---
 

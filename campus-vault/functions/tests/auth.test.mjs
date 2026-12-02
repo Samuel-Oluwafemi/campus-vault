@@ -131,32 +131,284 @@ test('serializes Firestore integer values as decimal strings', () => {
   assert.deepEqual(firestoreValue(400), { integerValue: '400' });
 });
 
-test('serves the provisional geology course index publicly with CORS headers', async () => {
-  const response = await worker.fetch(
-    new Request('https://api.example.test/api/v1/courses?departmentId=geology', {
-      headers: { Origin: env.APP_ORIGIN },
-    }),
-    env,
-  );
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get('Access-Control-Allow-Origin'), env.APP_ORIGIN);
+test('serves provisional and published geology courses publicly with CORS headers', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    assert.equal(url.hostname, 'firestore.googleapis.com');
+    if (url.pathname.endsWith('/documents/courses')) {
+      return Response.json({
+        documents: [{
+          name: `projects/${projectId}/databases/(default)/documents/courses/gly-101`,
+          fields: {
+            code: firestoreValue('GLY 101'),
+            title: firestoreValue('Introduction to Geology'),
+            departmentId: firestoreValue('geology'),
+            level: firestoreValue(100),
+            semester: firestoreValue('first'),
+            isActive: firestoreValue(true),
+          },
+        }],
+      });
+    }
+    if (url.pathname.endsWith('/documents/resources')) {
+      return Response.json({
+        documents: [{
+          name: `projects/${projectId}/databases/(default)/documents/resources/resource-101`,
+          fields: { courseId: firestoreValue('GLY 101') },
+        }],
+      });
+    }
+    throw new Error(`Unexpected Firestore path: ${url.pathname}`);
+  };
 
-  const payload = await response.json();
-  assert.equal(payload.success, true);
-  assert.equal(payload.data.departmentId, 'geology');
-  assert.equal(payload.data.status, 'provisional');
-  assert.equal(payload.data.courses.length, 8);
-  assert.deepEqual(payload.data.unassignedPastQuestionReferences, [
-    '300lv PQ_2025.pdf',
-    'Geology 300lvl Past Questions.pdf',
-  ]);
-  for (const course of payload.data.courses) {
-    assert.equal(course.status, 'provisional');
-    assert.equal(course.title, null);
-    assert.equal(course.semester, null);
-    assert.equal(course.levelInferred, true);
-    assert.equal(course.resourcesAvailable, course.code === 'GLY 304');
-    assert.ok(Array.isArray(course.sourceFiles));
+  try {
+    const response = await worker.fetch(
+      new Request('https://api.example.test/api/v1/courses?departmentId=geology', {
+        headers: { Origin: env.APP_ORIGIN },
+      }),
+      integrationEnv,
+    );
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Access-Control-Allow-Origin'), env.APP_ORIGIN);
+
+    const payload = await response.json();
+    assert.equal(payload.success, true);
+    assert.equal(payload.data.departmentId, 'geology');
+    assert.equal(payload.data.status, 'mixed');
+    assert.equal(payload.data.courses.length, 9);
+    assert.deepEqual(payload.data.unassignedPastQuestionReferences, [
+      '300lv PQ_2025.pdf',
+      'Geology 300lvl Past Questions.pdf',
+    ]);
+    for (const course of payload.data.courses.slice(0, 8)) {
+      assert.equal(course.status, 'provisional');
+      assert.equal(course.title, null);
+      assert.equal(course.semester, null);
+      assert.equal(course.levelInferred, true);
+      assert.equal(course.resourcesAvailable, course.code === 'GLY 304');
+      assert.ok(Array.isArray(course.sourceFiles));
+    }
+    assert.deepEqual(payload.data.courses[8], {
+      id: 'gly-101',
+      departmentId: 'geology',
+      code: 'GLY 101',
+      title: 'Introduction to Geology',
+      level: 100,
+      semester: 'first',
+      status: 'published',
+      levelInferred: false,
+      sourceFiles: [],
+      resourcesAvailable: true,
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('lists recent profiles only for admins and sorts newest signups first', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+  };
+  const createdAt = '2026-12-01T10:00:00.000Z';
+  const profileFields = (uid, fullName, email, date, role = 'student') => ({
+    uid: firestoreValue(uid),
+    fullName: firestoreValue(fullName),
+    email: firestoreValue(email),
+    departmentId: firestoreValue('geology'),
+    level: firestoreValue(300),
+    role: firestoreValue(role),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: date },
+    updatedAt: { timestampValue: date },
+  });
+  const ownProfile = profileFields('test-student', 'Admin User', 'admin@example.test', createdAt, 'admin');
+  const latestProfile = profileFields('new-student', 'New Student', 'new@example.test', '2026-12-02T10:00:00.000Z');
+  const olderProfile = profileFields('older-student', 'Older Student', 'older@example.test', '2026-11-30T10:00:00.000Z');
+  const listedProfiles = [ownProfile, latestProfile, olderProfile].map((fields) => ({
+    name: `projects/${projectId}/databases/(default)/documents/users/${fields.uid.stringValue}`,
+    fields,
+  }));
+  const originalFetch = globalThis.fetch;
+  let listRequests = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (url.pathname.endsWith('/documents/users/test-student')) {
+      return Response.json({ fields: ownProfile });
+    }
+    if (url.pathname.endsWith('/documents/:runQuery')) {
+      listRequests += 1;
+      assert.equal(init.method, 'POST');
+      const query = JSON.parse(String(init.body)).structuredQuery;
+      assert.deepEqual(query.orderBy, [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }]);
+      assert.equal(query.limit, 100);
+      return Response.json(listedProfiles.map((document) => ({ document })));
+    }
+    throw new Error(`Unexpected Firestore path: ${url.pathname}`);
+  };
+
+  try {
+    const app = createWorker(keySet);
+    const token = await createToken({ email: 'admin@example.test' });
+    const response = await app.fetch(
+      new Request('https://api.example.test/api/v1/admin/users', {
+        headers: { Origin: env.APP_ORIGIN, Authorization: `Bearer ${token}` },
+      }),
+      integrationEnv,
+    );
+    assert.equal(response.status, 200);
+    const payload = await response.json();
+    assert.deepEqual(payload.data.items.map((profile) => profile.uid), [
+      'new-student',
+      'test-student',
+      'older-student',
+    ]);
+    assert.equal(payload.data.items[0].email, 'new@example.test');
+    assert.equal(payload.data.nextCursor, null);
+
+    ownProfile.role = firestoreValue('student');
+    const studentToken = await createToken();
+    const denied = await app.fetch(
+      new Request('https://api.example.test/api/v1/admin/users', {
+        headers: { Origin: env.APP_ORIGIN, Authorization: `Bearer ${studentToken}` },
+      }),
+      integrationEnv,
+    );
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error.code, 'PERMISSION_DENIED');
+    assert.equal(listRequests, 1, 'a non-admin must not list profiles');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('publishes unique courses for admins and rejects duplicates and non-admins', async () => {
+  const serviceAccount = await generateKeyPair('RS256');
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    FIREBASE_SERVICE_ACCOUNT_EMAIL: 'campus-vault-worker@campus-vault-test.iam.gserviceaccount.com',
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+  };
+  const createdAt = '2026-12-01T10:00:00.000Z';
+  const profileFields = {
+    uid: firestoreValue('test-student'),
+    fullName: firestoreValue('Admin User'),
+    email: firestoreValue('admin@example.test'),
+    departmentId: firestoreValue('geology'),
+    level: firestoreValue(300),
+    role: firestoreValue('admin'),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  };
+  const courseDocuments = new Map();
+  const originalFetch = globalThis.fetch;
+  let createRequests = 0;
+  let listRequests = 0;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === 'oauth2.googleapis.com') {
+      return Response.json({
+        access_token: 'test-google-access-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      });
+    }
+    if (url.pathname.endsWith('/documents/users/test-student')) {
+      return Response.json({ fields: profileFields });
+    }
+    if (url.pathname.endsWith('/documents/courses') && (init.method ?? 'GET') === 'GET') {
+      listRequests += 1;
+      return Response.json({
+        documents: [...courseDocuments.entries()].map(([id, fields]) => ({
+          name: `projects/${projectId}/databases/(default)/documents/courses/${id}`,
+          fields,
+        })),
+      });
+    }
+    if (url.pathname.endsWith('/documents/courses') && init.method === 'POST') {
+      createRequests += 1;
+      const id = url.searchParams.get('documentId');
+      assert.equal(id, 'gly-101');
+      const fields = JSON.parse(String(init.body)).fields;
+      courseDocuments.set(id, fields);
+      return Response.json({ fields }, { status: 200 });
+    }
+    throw new Error(`Unexpected Firestore request: ${url.pathname}`);
+  };
+
+  try {
+    const app = createWorker(keySet);
+    const token = await createToken({ email: 'admin@example.test' });
+    const request = (body, authorization = token) => new Request(
+      'https://api.example.test/api/v1/admin/courses',
+      {
+        method: 'POST',
+        headers: {
+          Origin: env.APP_ORIGIN,
+          Authorization: `Bearer ${authorization}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      },
+    );
+    const body = { code: 'GLY 101', title: 'Introduction to Geology', level: 100, semester: 'first' };
+    const response = await app.fetch(request(body), integrationEnv);
+    assert.equal(response.status, 201);
+    const payload = await response.json();
+    assert.equal(payload.data.id, 'gly-101');
+    assert.equal(payload.data.status, 'published');
+    assert.equal(payload.data.level, 100);
+    assert.equal(courseDocuments.get('gly-101').code.stringValue, 'GLY 101');
+    assert.equal(courseDocuments.get('gly-101').isActive.booleanValue, true);
+
+    const duplicate = await app.fetch(request(body), integrationEnv);
+    assert.equal(duplicate.status, 409);
+    assert.equal((await duplicate.json()).error.code, 'CONFLICT');
+    assert.equal(createRequests, 1);
+
+    const injectedRole = await app.fetch(
+      request({ ...body, role: 'admin' }),
+      integrationEnv,
+    );
+    assert.equal(injectedRole.status, 422);
+
+    profileFields.role = firestoreValue('student');
+    const studentToken = await createToken();
+    const denied = await app.fetch(request(body, studentToken), integrationEnv);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error.code, 'PERMISSION_DENIED');
+    assert.equal(listRequests, 2, 'a non-admin must not query or create courses');
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

@@ -9,7 +9,7 @@ const CompleteProfilePage = lazy(() => import("@/pages/CompleteProfilePage"));
 const DashboardPage = lazy(() => import("@/pages/DashboardPage"));
 const LibraryPage = lazy(() => import("@/pages/LibraryPage"));
 const FeatureStatusPage = lazy(() => import("@/pages/FeatureStatusPage"));
-const AdminUploadPage = lazy(() => import("@/pages/AdminUploadPage"));
+const AdminDashboardPage = lazy(() => import("@/pages/AdminDashboardPage"));
 
 function studentPage(element: ReactElement) {
   return (
@@ -81,7 +81,7 @@ export default function App() {
           <Route path="/library" element={studentPage(<LibraryPage />)} />
           <Route
             path="/admin/resources"
-            element={studentPage(<AdminUploadPage />)}
+            element={studentPage(<AdminDashboardPage />)}
           />
           <Route
             path="/contribute"
