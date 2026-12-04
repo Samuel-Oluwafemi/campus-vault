@@ -130,17 +130,17 @@ export default function LibraryPage() {
       .sort((a, b) => a.courseCode.localeCompare(b.courseCode));
   }, [visibleResources, courses]);
 
-  async function openResource(resourceId: string, kind: 'preview' | 'download') {
+  async function openResource(resource: LibraryResource, kind: 'preview' | 'download') {
     try {
       if (kind === 'download') {
         await downloadApiFile(
-          `/resources/${encodeURIComponent(resourceId)}/download`,
-          decodeURIComponent(resourceId.split('/').pop() ?? 'campus-vault-resource.pdf'),
+          `/resources/${encodeURIComponent(resource.storageKey)}/download`,
+          resource.fileName,
         );
         return;
       }
       const grant = await apiRequest(
-        `/resources/${encodeURIComponent(resourceId)}/preview`,
+        `/resources/${encodeURIComponent(resource.storageKey)}/preview`,
         z.object({ url: z.string().url(), expiresAt: z.string(), kind: z.enum(['preview', 'download']) }),
         { method: 'POST' },
       );
@@ -305,10 +305,10 @@ export default function LibraryPage() {
                         <div><dt>File</dt><dd>{resource.fileName}</dd></div>
                       </dl>
                       <div className="feature-status-actions">
-                        <button className="button button-primary" type="button" onClick={() => void openResource(resource.id, 'preview')}>
+                        <button className="button button-primary" type="button" onClick={() => void openResource(resource, 'preview')}>
                           Preview
                         </button>
-                        <button className="button button-secondary" type="button" onClick={() => void openResource(resource.id, 'download')}>
+                        <button className="button button-secondary" type="button" onClick={() => void openResource(resource, 'download')}>
                           Download
                         </button>
                       </div>
