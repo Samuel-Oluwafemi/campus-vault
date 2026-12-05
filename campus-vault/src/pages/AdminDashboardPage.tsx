@@ -99,7 +99,7 @@ function AdminOverview({ onSelect }: { onSelect: (section: AdminSection) => void
           <span className="admin-action-card__icon" aria-hidden="true">LB</span>
           <span className="admin-action-card__copy">
             <strong>Library management</strong>
-            <span>Upload PDFs or remove duplicate resources.</span>
+            <span>Upload PDFs or images and manage library resources.</span>
           </span>
           <span className="admin-action-card__arrow" aria-hidden="true">→</span>
         </motion.button>

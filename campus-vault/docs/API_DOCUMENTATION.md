@@ -34,19 +34,26 @@ The Cloudflare Worker currently implements:
   `PATCH /api/v1/auth/profile`
 - `POST /api/v1/admin/courses` and `GET /api/v1/admin/users`
 - `GET /api/v1/resources`
-- `POST /api/v1/admin/resources/upload-intent` for direct admin PDF uploads up
-  to 50 MB
+- `POST /api/v1/admin/resources/upload-intent` for direct admin PDF or image
+  uploads up to 50 MB per file
 - `POST /api/v1/admin/resources` (legacy, Worker-buffered, 20 MB) and
   `POST /api/v1/admin/resources/import`
+- `PATCH /api/v1/admin/resources/:resourceId` for editing resource metadata
 - `DELETE /api/v1/admin/resources/:resourceId` for permanently deleting an
-  admin-managed resource and its stored PDF
+  admin-managed resource and its stored file
 - `POST /api/v1/resources/:storageKey/preview` and
-  `GET /api/v1/resources/:storageKey/download`
+  `POST /api/v1/resources/:storageKey/download` for short-lived signed URLs
 
 The resource list joins approved Firestore records to private Supabase files by
 `storageKey`; unindexed legacy files retain filename-derived defaults. Resource
 routes later in this document describe proposed contracts unless listed above,
 and their example paths may differ from the implemented Worker routes.
+Implemented preview and download requests return short-lived Supabase URLs. The
+browser fetches file bytes directly from Storage, so downloads avoid buffering
+the entire file through the Worker and can use Storage byte-range support.
+Download requests include the original `fileName` in the JSON body.
+The older authenticated `GET /api/v1/resources/:storageKey/download` handler
+remains available for clients that have not yet updated.
 
 ## 2. API conventions
 
@@ -669,13 +676,14 @@ Rejected files remain private and must not be available through student resource
 
 **Access:** Admin.
 
-The implemented route accepts resource metadata, the original PDF filename,
-and its byte size. The Worker records the approved metadata and returns a
-short-lived Supabase signed upload URL. The browser uploads the PDF directly to
-Supabase rather than sending the file through the Worker. Files are listed
-after they exist in storage.
+The implemented route accepts resource metadata, the original filename, MIME
+type, and byte size. It supports PDF, JPEG, PNG, and WebP files. The Worker
+records the approved metadata and returns a short-lived Supabase signed upload
+URL. The browser uploads files directly to Supabase rather than sending bytes
+through the Worker. The admin page accepts one PDF or up to 15 images at a time;
+each selected image becomes a separate resource in the same course group.
 
-Admin PDFs are limited to 50 MB by the application and current Supabase
+Each admin file is limited to 50 MB by the application and current Supabase
 settings. Student submissions remain limited to 20 MB.
 
 The legacy `POST /admin/resources` route buffers files through the Worker and
@@ -687,7 +695,10 @@ retains its 20 MB limit.
 
 **Access:** Admin.
 
-Permitted fields include:
+The admin can update title, description, course/group name, academic level,
+semester, academic session, and resource type. Editing an unindexed legacy file
+creates its Firestore metadata record while preserving its existing storage key.
+Changing a resource's course/group name moves it into that library group.
 
 - Title.
 - Description.
@@ -729,10 +740,11 @@ confirmation before deletion. The Worker verifies the resource record, removes
 the private Supabase object, and then deletes the Firestore record. This action
 is permanent; use it for duplicate or otherwise unwanted files.
 
-The current endpoint only accepts Firestore-backed resource IDs. Legacy files
-without resource metadata are not deletable from the admin resource center.
-The deletion is not written to a separate audit log, so use it only for
-intentional removals and retain project backups according to operational policy.
+The endpoint accepts Firestore-backed resource IDs and verified storage keys
+for legacy files. The admin page also allows deleting every material in a
+course group after explicit confirmation. Deletion is not written to a separate
+audit log, so use it only for intentional removals and retain project backups
+according to operational policy.
 
 ## 9. Admin academic management
 
@@ -947,12 +959,13 @@ Recommended validation approach: Zod schemas.
 
 ### File validation
 
-Admin PDF uploads: up to 50 MB via signed direct-to-Supabase upload. Student
-submissions remain limited to 20 MB.
+Admin PDF or image uploads: up to 50 MB per file via signed direct-to-Supabase
+upload. Student submissions remain limited to 20 MB.
 
 Allowed file types for the MVP:
 
 - PDF documents.
+- JPEG, PNG, and WebP images for admin library resources.
 
 Additional formats may be introduced later after security and preview support are implemented.
 

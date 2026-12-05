@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Link, useSearchParams } from 'react-router-dom';
 import { z } from 'zod';
 import { getGeologyCourseCatalog, type CatalogCourse } from '@/services/catalogService';
-import { apiRequest, ApiRequestError, downloadApiFile } from '@/services/apiClient';
+import { apiRequest, ApiRequestError } from '@/services/apiClient';
 import { pageMotionVariants, revealMotionVariants } from '@/components/motion/variants';
 
 const resourceSchema = z.object({
@@ -47,6 +47,10 @@ export default function LibraryPage() {
   const [resources, setResources] = useState<LibraryResource[]>([]);
   const [resourceLoading, setResourceLoading] = useState(true);
   const [resourceError, setResourceError] = useState('');
+  const [resourceAccessError, setResourceAccessError] = useState('');
+  const [resourceStatus, setResourceStatus] = useState('');
+  const [accessingResourceId, setAccessingResourceId] = useState('');
+  const [accessingKind, setAccessingKind] = useState<'preview' | 'download' | ''>('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -131,22 +135,46 @@ export default function LibraryPage() {
   }, [visibleResources, courses]);
 
   async function openResource(resource: LibraryResource, kind: 'preview' | 'download') {
+    if (accessingResourceId) return;
+    const previewTab = kind === 'preview' ? window.open('', '_blank') : null;
+    if (kind === 'preview' && !previewTab) {
+      setResourceAccessError('Your browser blocked the preview tab. Allow pop-ups for Campus Vault and try again.');
+      return;
+    }
+    if (previewTab) previewTab.opener = null;
+    setResourceAccessError('');
+    setResourceStatus('');
+    setAccessingResourceId(resource.id);
+    setAccessingKind(kind);
     try {
-      if (kind === 'download') {
-        await downloadApiFile(
-          `/resources/${encodeURIComponent(resource.storageKey)}/download`,
-          resource.fileName,
-        );
-        return;
-      }
       const grant = await apiRequest(
-        `/resources/${encodeURIComponent(resource.storageKey)}/preview`,
+        `/resources/${encodeURIComponent(resource.storageKey)}/${kind}`,
         z.object({ url: z.string().url(), expiresAt: z.string(), kind: z.enum(['preview', 'download']) }),
-        { method: 'POST' },
+        {
+          method: 'POST',
+          ...(kind === 'download' ? { body: { fileName: resource.fileName } } : {}),
+        },
       );
-      window.open(grant.url, '_blank', 'noopener,noreferrer');
+      if (kind === 'preview' && previewTab) {
+        previewTab.location.replace(grant.url);
+        setResourceStatus(`Opening preview for ${resource.fileName}…`);
+      } else {
+        const link = document.createElement('a');
+        link.href = grant.url;
+        link.download = resource.fileName;
+        link.rel = 'noopener noreferrer';
+        link.style.display = 'none';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setResourceStatus(`Download started for ${resource.fileName}. Check your browser's download progress.`);
+      }
     } catch (accessError) {
-      setResourceError(accessError instanceof ApiRequestError ? accessError.message : 'The resource could not be opened.');
+      previewTab?.close();
+      setResourceAccessError(accessError instanceof ApiRequestError ? accessError.message : 'The resource could not be opened.');
+    } finally {
+      setAccessingResourceId('');
+      setAccessingKind('');
     }
   }
 
@@ -264,6 +292,8 @@ export default function LibraryPage() {
           </div>
           <span className="resource-count">{visibleResources.length} available</span>
         </div>
+        {resourceStatus && <p className="catalog-message" role="status">{resourceStatus}</p>}
+        {resourceAccessError && <p className="catalog-error" role="alert">{resourceAccessError}</p>}
         {resourceLoading ? (
           <p className="catalog-message" role="status">Loading approved resources…</p>
         ) : resourceError ? (
@@ -305,11 +335,23 @@ export default function LibraryPage() {
                         <div><dt>File</dt><dd>{resource.fileName}</dd></div>
                       </dl>
                       <div className="feature-status-actions">
-                        <button className="button button-primary" type="button" onClick={() => void openResource(resource, 'preview')}>
-                          Preview
+                        <button
+                          className="button button-primary"
+                          type="button"
+                          onClick={() => void openResource(resource, 'preview')}
+                          disabled={Boolean(accessingResourceId)}
+                          aria-busy={accessingResourceId === resource.id && accessingKind === 'preview'}
+                        >
+                          {accessingResourceId === resource.id && accessingKind === 'preview' ? 'Preparing preview…' : 'Preview'}
                         </button>
-                        <button className="button button-secondary" type="button" onClick={() => void openResource(resource, 'download')}>
-                          Download
+                        <button
+                          className="button button-secondary"
+                          type="button"
+                          onClick={() => void openResource(resource, 'download')}
+                          disabled={Boolean(accessingResourceId)}
+                          aria-busy={accessingResourceId === resource.id && accessingKind === 'download'}
+                        >
+                          {accessingResourceId === resource.id && accessingKind === 'download' ? 'Preparing download…' : 'Download'}
                         </button>
                       </div>
                     </motion.article>

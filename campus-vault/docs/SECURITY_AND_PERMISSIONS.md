@@ -425,7 +425,7 @@ Grant only the required permissions to that account:
 | `datastore.entities.get` | Read the authenticated user's profile and resource records |
 | `datastore.entities.list` | List published courses, resources, and recent user profiles |
 | `datastore.entities.create` | Create user profiles, published resources, and admin-published courses |
-| `datastore.entities.update` | Update a user's academic profile |
+| `datastore.entities.update` | Update user profiles and admin-edited resource metadata |
 | `datastore.entities.delete` | Remove the Firestore record for an admin-deleted resource |
 
 Course publishing and signup listing are available only through the authenticated,
@@ -489,9 +489,9 @@ Every uploaded file must be checked for:
 
 Maximum file sizes:
 
-- **Admin-published PDFs:** 50 MB, uploaded directly to Supabase with a
-  short-lived signed URL. Supabase global and bucket limits must allow this;
-  Free projects are capped at 50 MB.
+- **Admin-published PDFs and images:** 50 MB per file, uploaded directly to
+  Supabase with a short-lived signed URL. Supabase global and bucket limits
+  must allow this; Free projects are capped at 50 MB.
 - **Student submissions:** 20 MB per file while that workflow is enabled.
 
 The Worker must not buffer large admin PDFs. It should issue a signed URL only

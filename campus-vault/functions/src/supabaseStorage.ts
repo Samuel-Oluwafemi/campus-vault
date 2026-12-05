@@ -147,6 +147,9 @@ export async function createPrivateSignedUrl(
   if (!result.ok) {
     const detail = await result.text().catch(() => '');
     console.error('Supabase signed URL request failed.', result.status, detail.slice(0, 300));
+    if (result.status === 404 || /not found|does not exist/i.test(detail)) {
+      throw new SupabaseStorageError('The requested file could not be found.', 404, 'STORAGE_OBJECT_NOT_FOUND');
+    }
     throw new SupabaseStorageError('A temporary file access link could not be created.', 503, 'STORAGE_SIGN_FAILED');
   }
   const payload = await result.json() as { signedURL?: unknown };
@@ -228,5 +231,5 @@ export async function listPrivateObjects(
           createdAt: typeof item.created_at === 'string' ? item.created_at : null,
         };
       })
-      .filter((item) => item.name && item.name.toLowerCase().endsWith('.pdf'));
+      .filter((item) => /\.(pdf|jpe?g|png|webp)$/i.test(item.name));
 }

@@ -65,6 +65,13 @@ const createAdminCourseSchema = z.object({
 const adminResourceUploadIntentSchema = adminResourceFormSchema.extend({
   fileName: z.string().trim().min(1).max(180),
   fileSize: z.number().int().positive(),
+  fileType: z.enum(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']),
+}).strict();
+
+const adminResourceUpdateSchema = adminResourceFormSchema;
+
+const resourceDownloadRequestSchema = z.object({
+  fileName: z.string().trim().min(1).max(180),
 }).strict();
 
 const importAdminResourceSchema = z.object({
@@ -102,6 +109,18 @@ const googleAccessTokenSchema = z.object({
   expires_in: z.number().positive(),
   token_type: z.literal('Bearer'),
 });
+
+function resourceFileTypeFromName(fileName: string): string | null {
+  const extension = fileName.toLowerCase().split('.').pop();
+  switch (extension) {
+    case 'pdf': return 'application/pdf';
+    case 'jpg':
+    case 'jpeg': return 'image/jpeg';
+    case 'png': return 'image/png';
+    case 'webp': return 'image/webp';
+    default: return null;
+  }
+}
 
 type FirebaseClaims = z.infer<typeof firebaseClaimsSchema>;
 type UserProfile = z.infer<typeof profileSchema>;
@@ -728,19 +747,20 @@ export function createWorker(
     const isAdminResourceImportRequest = url.pathname === '/api/v1/admin/resources/import' && request.method === 'POST';
     const isAdminCourseCreateRequest = url.pathname === '/api/v1/admin/courses' && request.method === 'POST';
     const isAdminUsersListRequest = url.pathname === '/api/v1/admin/users' && request.method === 'GET';
-    const adminResourceDeleteMatch = url.pathname.match(/^\/api\/v1\/admin\/resources\/([^/]+)$/);
-    const isAdminResourceDeleteRequest = Boolean(adminResourceDeleteMatch && request.method === 'DELETE');
+    const adminResourceMatch = url.pathname.match(/^\/api\/v1\/admin\/resources\/([^/]+)$/);
+    const isAdminResourceUpdateRequest = Boolean(adminResourceMatch && request.method === 'PATCH');
+    const isAdminResourceDeleteRequest = Boolean(adminResourceMatch && request.method === 'DELETE');
     const isResourceListRequest = url.pathname === '/api/v1/resources' && request.method === 'GET';
     const accessMatch = url.pathname.match(/^\/api\/v1\/resources\/([^/]+)\/(preview|download)$/);
     const isResourceAccessRequest = Boolean(accessMatch &&
-      ((accessMatch[2] === 'preview' && request.method === 'POST') ||
-        (accessMatch[2] === 'download' && request.method === 'GET')));
+      (request.method === 'POST' || (accessMatch[2] === 'download' && request.method === 'GET')));
     if (!isSessionRequest && !isProfileCreateRequest && !isProfileUpdateRequest &&
       !isSubmissionCreateRequest && !isSubmissionListRequest && !isAdminResourceCreateRequest &&
       !isAdminResourceUploadIntentRequest &&
       !isAdminResourceImportRequest &&
       !isAdminCourseCreateRequest &&
       !isAdminUsersListRequest &&
+      !isAdminResourceUpdateRequest &&
       !isAdminResourceDeleteRequest &&
       !isResourceListRequest && !isResourceAccessRequest) {
       const knownPath =
@@ -768,7 +788,7 @@ export function createWorker(
     try {
       if (isSubmissionCreateRequest || isSubmissionListRequest || isAdminResourceCreateRequest ||
         isAdminResourceUploadIntentRequest ||
-        isAdminResourceImportRequest || isAdminResourceDeleteRequest ||
+        isAdminResourceImportRequest || isAdminResourceUpdateRequest || isAdminResourceDeleteRequest ||
         isAdminCourseCreateRequest || isAdminUsersListRequest ||
         isResourceListRequest || isResourceAccessRequest) {
         const profile = await readProfile(env, authentication.claims.sub);
@@ -777,12 +797,13 @@ export function createWorker(
         }
 
         if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest ||
-          isAdminResourceDeleteRequest || isAdminCourseCreateRequest || isAdminUsersListRequest) &&
+          isAdminResourceUpdateRequest || isAdminResourceDeleteRequest ||
+          isAdminCourseCreateRequest || isAdminUsersListRequest) &&
           profile.role !== 'admin') {
           return errorResponse(
             'PERMISSION_DENIED',
-            isAdminResourceDeleteRequest
-              ? 'Only admins can delete resources.'
+            isAdminResourceUpdateRequest || isAdminResourceDeleteRequest
+              ? 'Only admins can edit or delete resources.'
               : isAdminUsersListRequest
                 ? 'Only admins can view user profiles.'
                 : 'Only admins can publish resources or courses.',
@@ -941,38 +962,49 @@ export function createWorker(
           }, 201, origin, env);
         }
 
-        if (isAdminResourceDeleteRequest && adminResourceDeleteMatch) {
+        if (isAdminResourceDeleteRequest && adminResourceMatch) {
           let resourceId: string;
           try {
-            resourceId = decodeURIComponent(adminResourceDeleteMatch[1]);
+            resourceId = decodeURIComponent(adminResourceMatch[1]);
           } catch {
             return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
           }
-          if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId)) {
-            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+          const isDocumentId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId);
+          let resourcePath: string | null = null;
+          let storageKey = resourceId;
+          if (isDocumentId) {
+            resourcePath = `resources/${encodeURIComponent(resourceId)}`;
+            const resourceResult = await firestoreRequest(env, resourcePath);
+            if (resourceResult.status === 404) {
+              return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+            }
+            if (!resourceResult.ok) {
+              console.error('Firestore resource read before deletion failed.', resourceResult.status);
+              throw new ProfileStoreError('The resource could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
+            }
+            const resourceDocument = await resourceResult.json() as { fields?: Record<string, unknown> };
+            storageKey = firestoreString(resourceDocument.fields ?? {}, 'storageKey') ?? '';
+          } else {
+            const objects = await listPrivateObjects(env);
+            if (!objects.some((object) => object.name === storageKey)) {
+              return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+            }
+            const documents = await listFirestoreDocuments(env, 'resources');
+            const linkedDocument = documents.find((document) =>
+              firestoreString(document.fields, 'storageKey') === storageKey);
+            if (linkedDocument) resourcePath = `resources/${encodeURIComponent(linkedDocument.id)}`;
           }
-
-          const resourcePath = `resources/${encodeURIComponent(resourceId)}`;
-          const resourceResult = await firestoreRequest(env, resourcePath);
-          if (resourceResult.status === 404) {
-            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
-          }
-          if (!resourceResult.ok) {
-            console.error('Firestore resource read before deletion failed.', resourceResult.status);
-            throw new ProfileStoreError('The resource could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
-          }
-
-          const resourceDocument = await resourceResult.json() as { fields?: Record<string, unknown> };
-          const storageKey = firestoreString(resourceDocument.fields ?? {}, 'storageKey');
           if (!storageKey || storageKey.startsWith('/') || storageKey.includes('..') || storageKey.includes('\\')) {
             throw new ProfileStoreError('The resource storage path is invalid.', 500, 'RESOURCE_METADATA_INVALID');
           }
 
           await removePrivateObject(env, storageKey);
-          const deleteResult = await firestoreRequest(env, resourcePath, { method: 'DELETE' });
-          if (!deleteResult.ok && deleteResult.status !== 404) {
-            console.error('Firestore resource deletion failed.', deleteResult.status);
-            throw new ProfileStoreError('The resource file was removed, but its record could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
+          if (resourcePath) {
+            const deleteResult = await firestoreRequest(env, resourcePath, { method: 'DELETE' });
+            if (!deleteResult.ok && deleteResult.status !== 404) {
+              console.error('Firestore resource deletion failed.', deleteResult.status);
+              throw new ProfileStoreError('The resource file was removed, but its record could not be deleted.', 503, 'RESOURCE_DELETE_FAILED');
+            }
           }
           return response({
             success: true,
@@ -980,11 +1012,124 @@ export function createWorker(
           }, 200, origin, env);
         }
 
+        if (isAdminResourceUpdateRequest && adminResourceMatch) {
+          let resourceId: string;
+          try {
+            resourceId = decodeURIComponent(adminResourceMatch[1]);
+          } catch {
+            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+          }
+          const body = await request.json().catch(() => null);
+          const input = adminResourceUpdateSchema.safeParse(body);
+          if (!input.success) {
+            return errorResponse('VALIDATION_ERROR', 'Check the resource title, course, level, session, semester, and type.', 422, origin, env);
+          }
+
+          const isDocumentId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(resourceId);
+          let documentId = '';
+          let storageKey = resourceId;
+          let existingFields: Record<string, unknown> | null = null;
+          let storageObject: PrivateStorageObject | undefined;
+          if (isDocumentId) {
+            const resourceResult = await firestoreRequest(env, `resources/${encodeURIComponent(resourceId)}`);
+            if (resourceResult.status === 404) {
+              return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+            }
+            if (!resourceResult.ok) {
+              console.error('Firestore resource read before update failed.', resourceResult.status);
+              throw new ProfileStoreError('The resource could not be updated.', 503, 'RESOURCE_UPDATE_FAILED');
+            }
+            const resourceDocument = await resourceResult.json() as { fields?: Record<string, unknown> };
+            existingFields = resourceDocument.fields ?? {};
+            documentId = resourceId;
+            storageKey = firestoreString(existingFields, 'storageKey') ?? '';
+          } else {
+            const objects = await listPrivateObjects(env);
+            storageObject = objects.find((object) => object.name === storageKey);
+            if (!storageObject) {
+              return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
+            }
+            const documents = await listFirestoreDocuments(env, 'resources');
+            const linkedDocument = documents.find((document) =>
+              firestoreString(document.fields, 'storageKey') === storageKey);
+            if (linkedDocument) {
+              documentId = linkedDocument.id;
+              existingFields = linkedDocument.fields;
+            }
+          }
+          if (!storageKey || storageKey.startsWith('/') || storageKey.includes('..') || storageKey.includes('\\')) {
+            throw new ProfileStoreError('The resource storage path is invalid.', 500, 'RESOURCE_METADATA_INVALID');
+          }
+
+          const now = new Date().toISOString();
+          const editableFields = {
+            title: firestoreValue(input.data.title),
+            description: firestoreValue(input.data.description),
+            courseId: firestoreValue(input.data.courseId),
+            level: firestoreValue(input.data.level),
+            semester: firestoreValue(input.data.semester),
+            academicSessionId: firestoreValue(input.data.academicSessionId),
+            resourceType: firestoreValue(input.data.resourceType),
+            updatedAt: { timestampValue: now },
+          };
+          if (documentId) {
+            const updateMask = new URLSearchParams();
+            Object.keys(editableFields).forEach((field) => updateMask.append('updateMask.fieldPaths', field));
+            const updateResult = await firestoreRequest(
+              env,
+              `resources/${encodeURIComponent(documentId)}?${updateMask.toString()}`,
+              { method: 'PATCH', body: JSON.stringify({ fields: editableFields }) },
+            );
+            if (!updateResult.ok) {
+              console.error('Firestore resource update failed.', updateResult.status);
+              throw new ProfileStoreError('The resource could not be updated.', 503, 'RESOURCE_UPDATE_FAILED');
+            }
+          } else {
+            if (!storageObject) {
+              throw new ProfileStoreError('The resource storage metadata is unavailable.', 500, 'RESOURCE_METADATA_INVALID');
+            }
+            documentId = crypto.randomUUID();
+            const fileName = storageKey.split('/').pop() ?? storageKey;
+            const fileType = resourceFileTypeFromName(fileName);
+            if (!fileType) {
+              return errorResponse('VALIDATION_ERROR', 'This file type cannot be edited in the library.', 422, origin, env);
+            }
+            const createdAt = storageObject.createdAt ?? now;
+            const fields = {
+              ...editableFields,
+              departmentId: firestoreValue('geology'),
+              fileName: firestoreValue(fileName),
+              storageKey: firestoreValue(storageKey),
+              fileType: firestoreValue(fileType),
+              fileSize: firestoreValue(storageObject.size),
+              uploadedBy: firestoreValue(''),
+              approvalStatus: firestoreValue('approved'),
+              approvedBy: firestoreValue(authentication.claims.sub),
+              approvedAt: { timestampValue: now },
+              downloadCount: firestoreValue(firestoreNumber(existingFields ?? {}, 'downloadCount')),
+              createdAt: { timestampValue: createdAt },
+            };
+            const createResult = await firestoreRequest(
+              env,
+              `resources?documentId=${encodeURIComponent(documentId)}`,
+              { method: 'POST', body: JSON.stringify({ fields }) },
+            );
+            if (!createResult.ok) {
+              console.error('Firestore legacy resource indexing failed.', createResult.status);
+              throw new ProfileStoreError('The resource could not be updated.', 503, 'RESOURCE_UPDATE_FAILED');
+            }
+          }
+          return response({
+            success: true,
+            data: { id: documentId, storageKey, updated: true },
+          }, 200, origin, env);
+        }
+
         if (isAdminResourceUploadIntentRequest) {
           const body = await request.json().catch(() => null);
           const input = adminResourceUploadIntentSchema.safeParse(body);
-          if (!input.success || !input.data.fileName.toLowerCase().endsWith('.pdf')) {
-            return errorResponse('VALIDATION_ERROR', 'Check the resource metadata and choose a PDF filename.', 422, origin, env);
+          if (!input.success || resourceFileTypeFromName(input.data.fileName) !== input.data.fileType) {
+            return errorResponse('VALIDATION_ERROR', 'Choose a PDF, JPEG, PNG, or WebP file with a matching file type.', 422, origin, env);
           }
           if (input.data.fileSize > MAX_ADMIN_RESOURCE_FILE_SIZE) {
             return errorResponse('FILE_TOO_LARGE', 'This file is over the 50 MB limit.', 422, origin, env);
@@ -1008,7 +1153,7 @@ export function createWorker(
             resourceType: firestoreValue(input.data.resourceType),
             fileName: firestoreValue(input.data.fileName),
             storageKey: firestoreValue(storageKey),
-            fileType: firestoreValue('application/pdf'),
+            fileType: firestoreValue(input.data.fileType),
             fileSize: firestoreValue(input.data.fileSize),
             uploadedBy: firestoreValue(authentication.claims.sub),
             approvalStatus: firestoreValue('approved'),
@@ -1140,7 +1285,7 @@ export function createWorker(
               resourceType: /PQ|past|question/i.test(name) ? 'past-question' : 'study-material',
               fileName: name,
               storageKey: name,
-              fileType: 'application/pdf',
+              fileType: resourceFileTypeFromName(name) ?? 'application/pdf',
               fileSize: object.size,
               uploadedBy: '',
               approvalStatus: 'approved',
@@ -1188,24 +1333,30 @@ export function createWorker(
           } catch {
             return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
           }
-          const objects = await listPrivateObjects(env);
-          if (!objects.some((object) => object.name === storageKey)) {
-            return errorResponse('RESOURCE_NOT_FOUND', 'This resource is unavailable.', 404, origin, env);
-          }
           const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
-          const downloadName = kind === 'download'
-            ? storageKey.split('/').pop() ?? 'campus-vault-resource.pdf'
-            : undefined;
-          const url = await createPrivateSignedUrl(env, storageKey, 300, downloadName);
+          let downloadName: string | undefined;
           if (kind === 'download') {
+            if (request.method === 'POST') {
+              const body = await request.json().catch(() => null);
+              const input = resourceDownloadRequestSchema.safeParse(body);
+              if (!input.success || /[\/\\\r\n]/.test(input.data.fileName)) {
+                return errorResponse('VALIDATION_ERROR', 'The download filename is invalid.', 422, origin, env);
+              }
+              downloadName = input.data.fileName;
+            } else {
+              downloadName = storageKey.split('/').pop() ?? 'campus-vault-resource.pdf';
+            }
+          }
+          const url = await createPrivateSignedUrl(env, storageKey, 300, downloadName);
+          if (kind === 'download' && request.method === 'GET') {
             const fileResponse = await fetch(url);
             if (!fileResponse.ok) {
-              console.error('Signed PDF download fetch failed.', fileResponse.status);
-              return errorResponse('STORAGE_DOWNLOAD_FAILED', 'The PDF could not be downloaded.', 503, origin, env);
+              console.error('Legacy signed download fetch failed.', fileResponse.status);
+              return errorResponse('STORAGE_DOWNLOAD_FAILED', 'The file could not be downloaded.', 503, origin, env);
             }
             const headers = new Headers({
-              'Content-Type': fileResponse.headers.get('Content-Type') ?? 'application/pdf',
-              'Content-Disposition': `attachment; filename="${downloadName ?? 'campus-vault-resource.pdf'}"`,
+              'Content-Type': fileResponse.headers.get('Content-Type') ?? 'application/octet-stream',
+              'Content-Disposition': `attachment; filename="${downloadName ?? 'campus-vault-resource'}"`,
               'Cache-Control': 'no-store',
               'X-Content-Type-Options': 'nosniff',
             });
