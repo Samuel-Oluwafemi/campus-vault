@@ -32,7 +32,9 @@ The Cloudflare Worker currently implements:
 - `GET /api/v1/health`, `GET /api/v1/courses`
 - `GET /api/v1/auth/session`, `POST /api/v1/auth/profile`, and
   `PATCH /api/v1/auth/profile`
-- `POST /api/v1/admin/courses` and `GET /api/v1/admin/users`
+- `POST /api/v1/admin/courses`, `GET /api/v1/admin/users`, and
+  `DELETE /api/v1/admin/users/:uid` for permanently deleting a non-admin account
+  and its Firestore profile
 - `GET /api/v1/resources`
 - `POST /api/v1/admin/resources/upload-intent` for direct admin PDF or image
   uploads up to 50 MB per file
@@ -54,6 +56,13 @@ the entire file through the Worker and can use Storage byte-range support.
 Download requests include the original `fileName` in the JSON body.
 The older authenticated `GET /api/v1/resources/:storageKey/download` handler
 remains available for clients that have not yet updated.
+
+Deleting a signup is restricted to administrators, requires server-side
+confirmation in the admin UI, and removes the Firebase Authentication account
+before its Firestore profile. The endpoint refuses self-deletion and deletion
+of administrator accounts. If profile cleanup fails after the Authentication
+account is removed, the API reports that partial result so an administrator can
+retry.
 
 ## 2. API conventions
 

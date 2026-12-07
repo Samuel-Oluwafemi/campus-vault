@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ApiRequestError } from "@/services/apiClient";
 import { getFirebaseAuth } from "@/firebase/client";
 import { getGeologyCourseCatalog, type CatalogCourse } from "@/services/catalogService";
-import { listAdminUsers, publishAdminCourse } from "@/services/adminDashboardService";
+import { deleteAdminUser, listAdminUsers, publishAdminCourse } from "@/services/adminDashboardService";
 import type { UserProfile } from "@/types/profile";
 import type { StudentOutletContext } from "@/components/layout/StudentLayout";
 import AdminUploadPage from "@/pages/AdminUploadPage";
@@ -238,11 +238,13 @@ function AdminCoursesPanel() {
   );
 }
 
-function AdminUsersPanel() {
+function AdminUsersPanel({ currentUid }: { currentUid: string }) {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [deletingUid, setDeletingUid] = useState("");
 
   const loadUsers = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -273,6 +275,28 @@ function AdminUsersPanel() {
     );
   }, [search, users]);
 
+  async function handleDeleteUser(user: UserProfile) {
+    const confirmed = window.confirm(
+      `Permanently delete ${user.fullName} (${user.email}) from Firebase Authentication and remove their signup profile? This cannot be undone.`,
+    );
+    if (!confirmed) return;
+
+    setDeleteError("");
+    setDeletingUid(user.uid);
+    try {
+      await deleteAdminUser(user.uid);
+      setUsers((currentUsers) => currentUsers.filter((item) => item.uid !== user.uid));
+    } catch (deleteFailure) {
+      setDeleteError(
+        deleteFailure instanceof ApiRequestError
+          ? deleteFailure.message
+          : `The account for ${user.email} could not be deleted. Refresh and try again.`,
+      );
+    } finally {
+      setDeletingUid("");
+    }
+  }
+
   return (
     <section className="admin-data-panel" aria-labelledby="admin-user-list-heading">
       <div className="admin-data-panel__heading admin-users-heading">
@@ -292,13 +316,14 @@ function AdminUsersPanel() {
         </div>
       </div>
       {error && <p className="catalog-error" role="alert">{error}</p>}
+      {deleteError && <p className="catalog-error" role="alert">{deleteError}</p>}
       {loading ? (
         <p className="catalog-message" role="status">Loading signups…</p>
       ) : error ? null : visibleUsers.length ? (
         <div className="admin-table-scroll">
           <table className="admin-users-table">
             <thead>
-              <tr><th>Name</th><th>Email</th><th>Academic profile</th><th>Role</th><th>Joined</th><th>Account</th></tr>
+              <tr><th>Name</th><th>Email</th><th>Academic profile</th><th>Role</th><th>Joined</th><th>Account</th><th>Action</th></tr>
             </thead>
             <tbody>
               {visibleUsers.map((user) => (
@@ -311,6 +336,20 @@ function AdminUsersPanel() {
                   <td>
                     <span className={`admin-status-pill ${user.isActive ? "admin-status-pill--active" : "admin-status-pill--inactive"}`}>{user.isActive ? "Active" : "Inactive"}</span>{" "}
                     <span className={`admin-status-pill ${user.emailVerified ? "admin-status-pill--published" : "admin-status-pill--provisional"}`}>{user.emailVerified ? "Verified" : "Unverified"}</span>
+                  </td>
+                  <td>
+                    {user.role === "admin" || user.uid === currentUid ? (
+                      <span className="admin-protected-user" title="Administrator accounts cannot be deleted here.">Protected</span>
+                    ) : (
+                      <button
+                        className="button button-danger admin-user-delete"
+                        type="button"
+                        onClick={() => void handleDeleteUser(user)}
+                        disabled={Boolean(deletingUid)}
+                      >
+                        {deletingUid === user.uid ? "Deleting…" : "Delete"}
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -400,7 +439,7 @@ export default function AdminDashboardPage() {
               {activeSection === "overview" && <AdminOverview onSelect={setActiveSection} />}
               {activeSection === "courses" && <AdminCoursesPanel />}
               {activeSection === "library" && <AdminUploadPage />}
-              {activeSection === "users" && <AdminUsersPanel />}
+              {activeSection === "users" && <AdminUsersPanel currentUid={profile.uid} />}
             </motion.div>
           </AnimatePresence>
         </div>

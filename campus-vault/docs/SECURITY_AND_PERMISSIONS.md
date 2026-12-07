@@ -426,11 +426,14 @@ Grant only the required permissions to that account:
 | `datastore.entities.list` | List published courses, resources, and recent user profiles |
 | `datastore.entities.create` | Create user profiles, published resources, and admin-published courses |
 | `datastore.entities.update` | Update user profiles and admin-edited resource metadata |
-| `datastore.entities.delete` | Remove the Firestore record for an admin-deleted resource |
+| `datastore.entities.delete` | Remove Firestore records for admin-deleted resources and user profiles |
+| `firebaseauth.users.delete` | Delete a non-admin Firebase Authentication account through the Identity Toolkit API |
 
-Course publishing and signup listing are available only through the authenticated,
-admin-checked Worker routes. The browser never receives the service-account
-credentials or writes directly to Firestore.
+Course publishing, signup listing, and account deletion are available only
+through authenticated, admin-checked Worker routes. Enable the Identity Toolkit
+API and grant the Worker service account `firebaseauth.users.delete` in addition
+to the listed Firestore permissions. The browser never receives the
+service-account credentials or writes directly to Firestore.
 
 ---
 

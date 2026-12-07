@@ -340,7 +340,7 @@ async function getGoogleAccessToken(env: Env): Promise<string> {
       const issuedAt = Math.floor(Date.now() / 1000);
       const key = await importPKCS8(privateKeyPem, 'RS256');
       const assertion = await new SignJWT({
-        scope: 'https://www.googleapis.com/auth/datastore',
+        scope: 'https://www.googleapis.com/auth/cloud-platform',
       })
         .setProtectedHeader({ alg: 'RS256', typ: 'JWT' })
         .setIssuer(serviceAccountEmail)
@@ -414,6 +414,41 @@ async function readProfile(env: Env, uid: string): Promise<UserProfile> {
   }
   const profile = parseFirestoreProfile(await result.json(), uid);
   return effectiveProfileRole(profile, env);
+}
+
+async function deleteFirebaseAuthUser(env: Env, uid: string): Promise<void> {
+  const projectId = configuredProjectId(env);
+  const accessToken = await getGoogleAccessToken(env);
+  let result: Response;
+  try {
+    result = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:delete`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ localId: uid }),
+      },
+    );
+  } catch (error) {
+    console.error('Firebase Authentication user deletion request failed.', error instanceof Error ? error.name : 'Unknown error');
+    throw new ProfileStoreError('Firebase Authentication could not be reached.', 503, 'AUTH_PROVIDER_UNAVAILABLE');
+  }
+
+  if (result.ok) return;
+  const payload = await result.json().catch(() => null) as {
+    error?: { message?: unknown };
+  } | null;
+  if (result.status === 400 && payload?.error?.message === 'USER_NOT_FOUND') return;
+
+  console.error('Firebase Authentication user deletion failed.', result.status);
+  throw new ProfileStoreError(
+    'The Firebase account could not be deleted. Confirm the Worker service account has firebaseauth.users.delete permission.',
+    503,
+    'AUTH_USER_DELETE_FAILED',
+  );
 }
 
 export function firestoreValue(value: string | number | boolean | null): Record<string, unknown> {
@@ -747,6 +782,8 @@ export function createWorker(
     const isAdminResourceImportRequest = url.pathname === '/api/v1/admin/resources/import' && request.method === 'POST';
     const isAdminCourseCreateRequest = url.pathname === '/api/v1/admin/courses' && request.method === 'POST';
     const isAdminUsersListRequest = url.pathname === '/api/v1/admin/users' && request.method === 'GET';
+    const adminUserMatch = url.pathname.match(/^\/api\/v1\/admin\/users\/([^/]+)$/);
+    const isAdminUserDeleteRequest = Boolean(adminUserMatch && request.method === 'DELETE');
     const adminResourceMatch = url.pathname.match(/^\/api\/v1\/admin\/resources\/([^/]+)$/);
     const isAdminResourceUpdateRequest = Boolean(adminResourceMatch && request.method === 'PATCH');
     const isAdminResourceDeleteRequest = Boolean(adminResourceMatch && request.method === 'DELETE');
@@ -760,6 +797,7 @@ export function createWorker(
       !isAdminResourceImportRequest &&
       !isAdminCourseCreateRequest &&
       !isAdminUsersListRequest &&
+      !isAdminUserDeleteRequest &&
       !isAdminResourceUpdateRequest &&
       !isAdminResourceDeleteRequest &&
       !isResourceListRequest && !isResourceAccessRequest) {
@@ -774,6 +812,7 @@ export function createWorker(
         url.pathname === '/api/v1/admin/resources/import' ||
         url.pathname === '/api/v1/admin/courses' ||
         url.pathname === '/api/v1/admin/users' ||
+        /^\/api\/v1\/admin\/users\/[^/]+$/.test(url.pathname) ||
         /^\/api\/v1\/admin\/resources\/[^/]+$/.test(url.pathname) ||
         url.pathname === '/api/v1/resources' ||
         /^\/api\/v1\/resources\/[^/]+\/(preview|download)$/.test(url.pathname);
@@ -789,7 +828,7 @@ export function createWorker(
       if (isSubmissionCreateRequest || isSubmissionListRequest || isAdminResourceCreateRequest ||
         isAdminResourceUploadIntentRequest ||
         isAdminResourceImportRequest || isAdminResourceUpdateRequest || isAdminResourceDeleteRequest ||
-        isAdminCourseCreateRequest || isAdminUsersListRequest ||
+        isAdminCourseCreateRequest || isAdminUsersListRequest || isAdminUserDeleteRequest ||
         isResourceListRequest || isResourceAccessRequest) {
         const profile = await readProfile(env, authentication.claims.sub);
         if (!profile.isActive) {
@@ -798,13 +837,15 @@ export function createWorker(
 
         if ((isAdminResourceCreateRequest || isAdminResourceUploadIntentRequest || isAdminResourceImportRequest ||
           isAdminResourceUpdateRequest || isAdminResourceDeleteRequest ||
-          isAdminCourseCreateRequest || isAdminUsersListRequest) &&
+          isAdminCourseCreateRequest || isAdminUsersListRequest || isAdminUserDeleteRequest) &&
           profile.role !== 'admin') {
           return errorResponse(
             'PERMISSION_DENIED',
             isAdminResourceUpdateRequest || isAdminResourceDeleteRequest
               ? 'Only admins can edit or delete resources.'
-              : isAdminUsersListRequest
+              : isAdminUserDeleteRequest
+                ? 'Only admins can delete user accounts.'
+                : isAdminUsersListRequest
                 ? 'Only admins can view user profiles.'
                 : 'Only admins can publish resources or courses.',
             403,
@@ -833,6 +874,42 @@ export function createWorker(
             success: true,
             data: { items: users, nextCursor: null },
           }, 200, origin, env);
+        }
+
+        if (isAdminUserDeleteRequest && adminUserMatch) {
+          let uid: string;
+          try {
+            uid = decodeURIComponent(adminUserMatch[1]);
+          } catch {
+            return errorResponse('USER_NOT_FOUND', 'This user account is unavailable.', 404, origin, env);
+          }
+          if (!uid || uid.length > 128) {
+            return errorResponse('USER_NOT_FOUND', 'This user account is unavailable.', 404, origin, env);
+          }
+          if (uid === authentication.claims.sub) {
+            return errorResponse('SELF_DELETE_NOT_ALLOWED', 'You cannot delete your own administrator account.', 409, origin, env);
+          }
+
+          const targetProfile = await readProfile(env, uid);
+          if (targetProfile.role === 'admin') {
+            return errorResponse('ADMIN_DELETE_NOT_ALLOWED', 'Administrator accounts cannot be deleted here.', 409, origin, env);
+          }
+
+          await deleteFirebaseAuthUser(env, uid);
+          const deleteResult = await firestoreRequest(
+            env,
+            `users/${encodeURIComponent(uid)}`,
+            { method: 'DELETE' },
+          );
+          if (!deleteResult.ok && deleteResult.status !== 404) {
+            console.error('Firestore user profile deletion failed after Firebase account deletion.', deleteResult.status);
+            throw new ProfileStoreError(
+              'The Firebase account was deleted, but its signup profile could not be removed. Refresh and retry to finish cleanup.',
+              503,
+              'PROFILE_DELETE_FAILED',
+            );
+          }
+          return response({ success: true, data: { uid, deleted: true } }, 200, origin, env);
         }
 
         if (isAdminCourseCreateRequest) {

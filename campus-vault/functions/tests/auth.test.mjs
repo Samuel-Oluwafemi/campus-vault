@@ -47,7 +47,7 @@ async function createToken(claims = {}) {
     .setProtectedHeader({ alg: "RS256", kid: keyId })
     .setIssuer(serviceOrigin)
     .setAudience(projectId)
-    .setSubject("test-student")
+    .setSubject(claims.sub ?? "test-student")
     .setIssuedAt()
     .setExpirationTime("5m")
     .sign(privateKey);
@@ -369,6 +369,206 @@ test("lists recent profiles only for admins and sorts newest signups first", asy
     assert.equal(denied.status, 403);
     assert.equal((await denied.json()).error.code, "PERMISSION_DENIED");
     assert.equal(listRequests, 1, "a non-admin must not list profiles");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("allows admins to delete student auth accounts and profiles while protecting admins and self", async () => {
+  const serviceAccount = await generateKeyPair("RS256");
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    ADMIN_EMAILS: "admin@example.test",
+    FIREBASE_SERVICE_ACCOUNT_EMAIL:
+      "campus-vault-worker@campus-vault-test.iam.gserviceaccount.com",
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+  };
+  const createdAt = "2026-12-01T10:00:00.000Z";
+  const makeProfile = (uid, email, role) => ({
+    uid: firestoreValue(uid),
+    fullName: firestoreValue(`${role} user`),
+    email: firestoreValue(email),
+    departmentId: firestoreValue("geology"),
+    level: firestoreValue(300),
+    role: firestoreValue(role),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  });
+  const profiles = new Map([
+    ["admin-id", makeProfile("admin-id", "admin@example.test", "admin")],
+    ["student-id", makeProfile("student-id", "student@example.test", "student")],
+    ["other-admin", makeProfile("other-admin", "other-admin@example.test", "admin")],
+  ]);
+  const authDeletions = [];
+  const firestoreDeletions = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === "oauth2.googleapis.com") {
+      return Response.json({
+        access_token: "test-google-access-token",
+        expires_in: 3600,
+        token_type: "Bearer",
+      });
+    }
+    if (url.hostname === "firestore.googleapis.com") {
+      const profileMatch = url.pathname.match(/\/documents\/users\/([^/]+)$/);
+      if (profileMatch && init.method === "DELETE") {
+        firestoreDeletions.push(decodeURIComponent(profileMatch[1]));
+        return new Response(null, { status: 200 });
+      }
+      if (profileMatch) {
+        const fields = profiles.get(decodeURIComponent(profileMatch[1]));
+        return fields
+          ? Response.json({ fields })
+          : Response.json({ error: { status: "NOT_FOUND" } }, { status: 404 });
+      }
+      throw new Error(`Unexpected Firestore request: ${url.pathname}`);
+    }
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      assert.equal(url.pathname, `/v1/projects/${projectId}/accounts:delete`);
+      assert.equal(init.method, "POST");
+      authDeletions.push(JSON.parse(String(init.body)).localId);
+      return Response.json({});
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  const app = createWorker(keySet);
+  const adminToken = await createToken({
+    email: "admin@example.test",
+    sub: "admin-id",
+  });
+  const studentToken = await createToken({
+    email: "student@example.test",
+    sub: "student-id",
+  });
+  const deleteRequest = (uid, token) => new Request(
+    `https://api.example.test/api/v1/admin/users/${encodeURIComponent(uid)}`,
+    {
+      method: "DELETE",
+      headers: {
+        Origin: env.APP_ORIGIN,
+        Authorization: `Bearer ${token}`,
+      },
+    },
+  );
+
+  try {
+    const deleted = await app.fetch(
+      deleteRequest("student-id", adminToken),
+      integrationEnv,
+    );
+    assert.equal(deleted.status, 200);
+    assert.deepEqual((await deleted.json()).data, {
+      uid: "student-id",
+      deleted: true,
+    });
+    assert.deepEqual(authDeletions, ["student-id"]);
+    assert.deepEqual(firestoreDeletions, ["student-id"]);
+
+    const selfDelete = await app.fetch(
+      deleteRequest("admin-id", adminToken),
+      integrationEnv,
+    );
+    assert.equal(selfDelete.status, 409);
+    assert.equal((await selfDelete.json()).error.code, "SELF_DELETE_NOT_ALLOWED");
+
+    const adminDelete = await app.fetch(
+      deleteRequest("other-admin", adminToken),
+      integrationEnv,
+    );
+    assert.equal(adminDelete.status, 409);
+    assert.equal((await adminDelete.json()).error.code, "ADMIN_DELETE_NOT_ALLOWED");
+
+    const denied = await app.fetch(
+      deleteRequest("other-admin", studentToken),
+      integrationEnv,
+    );
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).error.code, "PERMISSION_DENIED");
+    assert.deepEqual(authDeletions, ["student-id"]);
+    assert.deepEqual(firestoreDeletions, ["student-id"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("does not remove a signup profile when Firebase account deletion fails", async () => {
+  const serviceAccount = await generateKeyPair("RS256");
+  const privateKeyPem = await exportPKCS8(serviceAccount.privateKey);
+  const integrationEnv = {
+    ...env,
+    ADMIN_EMAILS: "admin@example.test",
+    FIREBASE_SERVICE_ACCOUNT_EMAIL:
+      "campus-vault-worker@campus-vault-test.iam.gserviceaccount.com",
+    FIREBASE_SERVICE_ACCOUNT_PRIVATE_KEY: privateKeyPem,
+  };
+  const createdAt = "2026-12-01T10:00:00.000Z";
+  const profileFields = (uid, email, role) => ({
+    uid: firestoreValue(uid),
+    fullName: firestoreValue("Test User"),
+    email: firestoreValue(email),
+    departmentId: firestoreValue("geology"),
+    level: firestoreValue(300),
+    role: firestoreValue(role),
+    isActive: firestoreValue(true),
+    emailVerified: firestoreValue(true),
+    createdAt: { timestampValue: createdAt },
+    updatedAt: { timestampValue: createdAt },
+  });
+  const profiles = new Map([
+    ["admin-id", profileFields("admin-id", "admin@example.test", "admin")],
+    ["student-id", profileFields("student-id", "student@example.test", "student")],
+  ]);
+  let firestoreDeleteRequests = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    if (url.hostname === "oauth2.googleapis.com") {
+      return Response.json({
+        access_token: "test-google-access-token",
+        expires_in: 3600,
+        token_type: "Bearer",
+      });
+    }
+    if (url.hostname === "firestore.googleapis.com") {
+      const match = url.pathname.match(/\/documents\/users\/([^/]+)$/);
+      if (match && init.method === "DELETE") {
+        firestoreDeleteRequests += 1;
+        return new Response(null, { status: 200 });
+      }
+      const fields = match ? profiles.get(decodeURIComponent(match[1])) : undefined;
+      return fields
+        ? Response.json({ fields })
+        : Response.json({ error: { status: "NOT_FOUND" } }, { status: 404 });
+    }
+    if (url.hostname === "identitytoolkit.googleapis.com") {
+      return Response.json({ error: { message: "PERMISSION_DENIED" } }, { status: 403 });
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  try {
+    const response = await createWorker(keySet).fetch(
+      new Request("https://api.example.test/api/v1/admin/users/student-id", {
+        method: "DELETE",
+        headers: {
+          Origin: env.APP_ORIGIN,
+          Authorization: `Bearer ${await createToken({
+            email: "admin@example.test",
+            sub: "admin-id",
+          })}`,
+        },
+      }),
+      integrationEnv,
+    );
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).error.code, "AUTH_USER_DELETE_FAILED");
+    assert.equal(firestoreDeleteRequests, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }
